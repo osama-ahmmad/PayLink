@@ -1,4 +1,4 @@
-# PayLink – Use Case Diagram (Mermaid Source)
+# PayLink – Use Case Diagram
 
 ```mermaid
 %%{init: {
