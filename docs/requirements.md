@@ -1,12 +1,15 @@
 # PayLink – Complete Requirements Engineering Package
 **Document Identifier:** `PAYLINK-REQ-SPEC-V1.0`  
 **Target Repository Path:** `docs/requirements.md`  
-**System Name:** PayLink – Bill Payment & Digital Wallet Platform  
-**Target Delivery Date (Phase 1):** Wednesday, 25 November 2026  
-**Final System Delivery (Phase 2):** Friday, 18 December 2026  
-**Authors:** PayLink Engineering Team (Four-Member Software Engineering Group)  
-**Academic Course:** Advanced Software Engineering (Year Work Project)  
-**Status:** Baseline Draft (Pending Team Sign-off)
+**System Name:** PayLink – Bill Payment & Digital Wallet Platform
+
+**Team:**  
+| Name | ID | Breakdown |
+|------|----|-----------|
+| Osama | 2024 | intilize repository, Dockerfile and docker compose file,  GitHub Actions workflow  |
+| Mohamed | 2024 | Reuirements |
+| Shimaa |  | Use case, class, state |
+| Ahmed |  | sequence diagrams, ERD |
 
 ---
 
