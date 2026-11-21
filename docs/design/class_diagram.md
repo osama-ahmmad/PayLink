@@ -1,26 +1,7 @@
 # PayLink – Domain & Service Class Diagram
 
 ```mermaid
-%%{init: {
-  "theme": "base",
-  "themeVariables": {
-    "background": "#ffffff",
-    "primaryColor": "#ffffff",
-    "primaryTextColor": "#ffffff",
-    "primaryBorderColor": "#000000",
-    "secondaryColor": "#f8f9fa",
-    "tertiaryColor": "#ffffff",
-    "lineColor": "#000000",
-    "textColor": "#ffffff",
-    "classText": "#ffffff",
-    "fontFamily": "Arial, sans-serif",
-    "fontSize": "14px"
-  },
-  "class": {
-    "useMaxWidth": true,
-    "diagramPadding": 16
-  }
-}}%%
+
 classDiagram
 direction TB
 
