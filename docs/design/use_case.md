@@ -10,7 +10,7 @@
     "primaryBorderColor": "#000000",
     "secondaryColor": "#ffffff",
     "tertiaryColor": "#ffffff",
-    "lineColor": "#000000",
+    "lineColor": "#ffffff",
     "textColor": "#000000",
     "clusterBkg": "#ffffff",
     "clusterBorder": "#000000",
