@@ -555,7 +555,81 @@ Produce a comprehensive **Mermaid Class Diagram** covering all domain entities, 
 <details>
 <summary>Show Prompt 04 — State Diagrams</summary>
 
-Paste the complete prompt here.
+Act as a Senior Software Architect and Requirements Engineer with expertise in UML State Machine Diagrams and PlantUML.
+
+I need you to create a professional, academically accurate **UML State Machine Diagram for the PayLink Payment Lifecycle**, based primarily on Section 2.5 (Payment States) of the uploaded PayLink Student Brief.
+
+### 1. Source of Truth
+- Carefully inspect the PayLink Student Brief, especially Section 2.5.
+- Follow the uploaded Requirements Engineering Markdown instructions regarding accuracy, terminology, and source traceability.
+- Use explicitly confirmed team decisions only as supplementary information.
+- Do not invent payment states, transitions, triggers, conditions, or business rules.
+- If information is missing, ambiguous, or contradictory, identify it and ask clarification questions before generating the diagram.
+
+### 2. Diagram Scope
+Create ONLY the Payment State Machine Diagram.
+
+The diagram must represent the complete payment lifecycle supported by the source, including:
+- Initial payment state.
+- Payment processing.
+- Successful payment.
+- Rejected payments.
+- Failed payments.
+- Unknown payment outcome due to biller timeout, if supported.
+- Held funds and their release or settlement, where relevant to state transitions.
+- Refund processing, where supported.
+- Final states.
+
+### 3. State Transition Requirements
+For every transition, clearly identify:
+- Source state.
+- Destination state.
+- Trigger or event.
+- Guard condition, if applicable.
+- Relevant action, if supported.
+
+Pay special attention to:
+- Normal payment processing.
+- Biller acceptance and rejection.
+- Timeout after the specified threshold.
+- Asynchronous payment confirmation.
+- Webhook callbacks, if supported.
+- Retry and reconciliation outcomes.
+- Failed payment and refund handling.
+
+Do not assume that `Failed`, `Rejected`, and `Refunded` are interchangeable states. Preserve the exact state definitions and transitions specified by the source.
+
+### 4. UML and PlantUML Requirements
+- Use valid PlantUML State Machine Diagram syntax.
+- Use `[*]` for initial and final pseudostates.
+- Use clear, descriptive state names.
+- Label transitions with meaningful events and conditions.
+- Use nested states only when justified by the requirements.
+- Avoid unnecessary complexity and duplicated transitions.
+- Ensure that the diagram is readable and suitable for university submission.
+- Do not create sequence diagrams, class diagrams, or ER diagrams.
+
+### 5. Validation
+Before producing the diagram, verify that:
+1. Every state is supported by the Student Brief or explicitly confirmed decisions.
+2. Every transition has a justified trigger.
+3. No contradictory or impossible transitions exist.
+4. Timeout does not automatically imply payment failure unless explicitly specified.
+5. Held funds are not released prematurely when payment status is uncertain.
+6. Asynchronous confirmations are represented correctly.
+7. The diagram is consistent with the payment lifecycle in Section 2.5 and the relevant use cases.
+
+### 6. Expected Output
+If clarification is required, ask the essential questions first and STOP.
+
+Otherwise, provide:
+
+1. A complete PlantUML code block containing ONLY the Payment State Machine Diagram.
+2. A short explanation of each state.
+3. A short explanation of the main transitions.
+4. A list of any assumptions or unresolved questions.
+
+The final diagram must accurately represent PayLink's documented payment behavior, not a generic digital wallet payment lifecycle.
 
 </details>
 
