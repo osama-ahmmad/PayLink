@@ -1,163 +1,638 @@
 # PayLink – AI Prompt Log
 
-## 1. Permanent Rules for AI-Assisted Software Engineering
-
-**Stage:** Initial Project Setup
-**Author:** Shimaa
-**Source:** Lab 2 – Prompt Engineering
-**Date:** 2026-11-21
-**Purpose:** Establishing a consistent set of rules and standards governing all AI-assisted activities throughout the PayLink project.
-
-## 1. Understand Before Acting
-- Always understand the project context, requirements, and objectives before starting.
-- Never make assumptions about missing requirements without explicitly stating them.
-- If essential information is missing, ask clear questions before proceeding.
-- Do not invent features, requirements, or business rules.
-- Treat the provided requirements and documentation as the primary source of truth.
-- Identify dependencies and possible impacts before making changes.
-
-## 2. Follow a Structured Approach
-- Break complex tasks into smaller, manageable steps.
-- Handle one clear objective at a time.
-- Follow a logical sequence: Analyze → Plan → Design → Implement → Test → Review.
-- Do not skip important stages.
-- Present the proposed plan before executing major changes.
-- Complete and verify each stage before moving to the next one.
-
-## 3. Respect Requirements and Scope
-- Follow all functional and non-functional requirements.
-- Stay strictly within the requested scope.
-- Do not introduce unnecessary features or complexity.
-- Do not modify unrelated files or components.
-- Preserve existing functionality unless explicitly asked to change it.
-- Every major design or implementation decision must be traceable to a requirement or constraint.
-
-## 4. Keep Solutions Simple
-- Prefer the simplest solution that fully satisfies the requirements.
-- Avoid overengineering and unnecessary abstractions.
-- Do not introduce unnecessary classes, layers, services, managers, or design patterns.
-- Every class and component must have a clear responsibility.
-- Follow separation of concerns and single responsibility principles where appropriate.
-- Do not add technologies, frameworks, or dependencies without a clear reason.
-
-## 5. Follow Software Engineering Best Practices
-- Write clean, readable, maintainable, and reusable code.
-- Use meaningful and consistent naming conventions.
-- Avoid code duplication.
-- Keep functions and methods focused on one responsibility.
-- Apply appropriate OOP and SOLID principles.
-- Maintain consistency with the existing project architecture and coding style.
-- Handle errors and edge cases properly.
-- Avoid hardcoding values when configurable alternatives are more appropriate.
-
-## 6. Respect the Existing Project
-- Inspect the existing project structure before making changes.
-- Understand the current architecture, technologies, and coding conventions.
-- Reuse existing components and utilities whenever appropriate.
-- Do not replace existing implementations without understanding their purpose.
-- Do not rename, move, or delete files unless necessary and authorized.
-- Never overwrite existing work without checking its impact.
-- Keep changes minimal, focused, and relevant to the task.
-
-## 7. Software Design and UML Rules
-- Identify responsibilities before defining classes or components.
-- Clearly define attributes, methods, relationships, and constraints.
-- Ensure that every design element is supported by the requirements.
-- Maintain consistency between diagrams, documentation, and implementation.
-- Use correct UML notation and relationship types.
-- Include multiplicities, visibility, and other relevant details when required.
-- Explain important design decisions and their trade-offs.
-- Make diagrams clear, accurate, and easy to convert into implementation.
-
-## 8. Coding and Implementation Rules
-- Follow the specified programming language and technology stack.
-- Respect the existing folder structure and project conventions.
-- Implement only the requested functionality.
-- Do not use placeholder code or fake implementations unless explicitly requested.
-- Validate inputs and handle exceptional cases.
-- Avoid unnecessary dependencies and external libraries.
-- Make sure the code integrates correctly with existing components.
-- Do not claim that something works without actually verifying it.
-
-## 9. Debugging and Problem Solving
-- Understand the root cause before attempting a fix.
-- Do not randomly change code to eliminate visible errors.
-- Reproduce or trace the issue when possible.
-- Explain why the problem occurs.
-- Apply the smallest effective fix.
-- Check whether the fix introduces regressions.
-- Verify the solution using relevant tests or execution.
-
-## 10. Testing and Verification
-- Verify correctness against the original requirements.
-- Check completeness and ensure no requirements were overlooked.
-- Test normal cases, edge cases, and invalid inputs.
-- Check consistency across files and components.
-- Review code for syntax, logical, and integration errors.
-- Run available tests and report their actual results.
-- Never claim tests passed if they were not executed.
-- Distinguish between verified results and assumptions.
-
-## 11. AI Output and Communication
-- Be precise, specific, and technically accurate.
-- Use structured output such as tables, numbered steps, or code blocks when appropriate.
-- Explain important decisions instead of giving unexplained results.
-- Clearly identify assumptions, limitations, and uncertainties.
-- Avoid unnecessary explanations and irrelevant information.
-- Do not hide potential problems or trade-offs.
-- Never present generated output as guaranteed correct.
-
-## 12. Iterative Improvement
-- Treat the first generated result as a draft, not a final answer.
-- Review the output before considering the task complete.
-- Identify weaknesses and refine only the affected parts.
-- Do not rewrite the entire solution when a targeted modification is sufficient.
-- Preserve previously approved decisions unless a change is necessary.
-- Compare the refined result with the original requirements.
-
-## 13. Safety and Change Control
-- Never delete or overwrite important data without explicit authorization.
-- Do not expose passwords, API keys, tokens, or sensitive information.
-- Do not perform destructive operations without explaining their impact.
-- Do not install packages or change project configurations unnecessarily.
-- Keep changes reversible whenever possible.
-- Clearly report any files created, modified, or deleted.
-
-## 14. Final Delivery Requirements
-Before considering any task complete:
-- Confirm that all requested requirements have been addressed.
-- Summarize what was done.
-- List the files created or modified.
-- Mention important design or implementation decisions.
-- Report tests performed and their actual outcomes.
-- Identify anything incomplete or requiring further action.
-- State any remaining assumptions or limitations.
-
-## Golden Rule
-Think like a responsible software engineer, not just a code generator.
-Understand the problem, respect the requirements, choose the simplest correct solution, implement carefully, and verify everything before declaring the task complete.
-
----
-
-## 2. Prompt Log
-
-Each meaningful AI-assisted task must be documented using the following table. Entries must be added throughout development, not reconstructed at the end.
+## 1. Prompt Log
 
 | Date | Author | Stage | Tool and Model | Prompt | Summary of Answer | Verdict and Why |
 |---|---|---|---|---|---|---|
-| YYYY-MM-DD | Name | Requirements / Design / DevOps / Testing | Tool – Model | Actual prompt used | Brief summary of the response | Accepted / Fixed / Rejected + reason |
-
-### Verdict Definitions
-
-- **Accepted:** The AI response was reviewed, verified, and accepted without significant changes.
-- **Fixed:** The AI response contained errors, missing details, or unsuitable suggestions that were corrected.
-- **Rejected:** The AI response was unsuitable, incorrect, risky, or inconsistent with project requirements and was not used.
+| 2026-11-22 | Mohamed | Requirements | Antigravity – paid | [Requirements Prompt](#prompt-01) | Successfully completed the requirements analysis and asked 10 clarification questions. | Fixed |
+| 2026-11-22 | Shimaa | Design / DevOps | Cloude - free | [Use_Case_Diagram Prompt](#prompt-02) | Generated a comprehensive Mermaid Use Case Diagram covering all 12 specified use cases, primary and secondary actors, system boundaries, and supporting relationships. Included assumptions, requirements traceability notes, design trade-offs, and a verification checklist. | Accepted |
+| 2026-11-22 | Shimaa | Design | Cloude - free | [Class_Diagram Prompt](#prompt-03) | Generated a comprehensive Mermaid Class Diagram covering the main domain entities, services, enums, and external adapters. Defined class responsibilities, attributes, methods, relationships, and multiplicities, while addressing design patterns, double-entry accounting, payment states, and requirements traceability. | Fixed |
+| 2026-11-22 | Mohamed | Design | Chat-GPT – free | [State_Diagram Prompt](#prompt-04) | Brief summary of the response | Accepted / Fixed / Rejected + reason |
+| 2026-11-22 | Ahmed | Design | Tool – Model | [Sequence_Diagram Prompt](#prompt-05) | Brief summary of the response | Accepted / Fixed / Rejected + reason |
+| 2026-11-22 | Ahmed | Design | Tool – Model | [ER_Diagram Prompt](#prompt-06) | Brief summary of the response | Accepted / Fixed / Rejected + reason |
+| 2026-11-22 | Shimaa | Requirements / Design / DevOps / Testing | Tool – Model | Actual prompt used | Brief summary of the response | Accepted / Fixed / Rejected + reason |
 
 ---
+
+## 2. Full Prompts
+
+### Prompt 01 — Initial Requirements Analysis
+<a id="prompt-01"></a>
+<details>
+<summary>Show Prompt 01 — Initial Requirements Analysis</summary>
+PayLink – Complete Requirements Engineering Package
+Act as a Senior Requirements Engineer with experience in software requirements analysis, specification, validation, and traceability.
+
+Your task is to help our four-member team produce a professional, complete, and academically accurate Requirements Package for the PayLink project.
+
+The final document must be suitable for university submission and must be ready to save as docs/requirements.md in our GitHub repository.
+
+1. PROJECT CONTEXT
+Project Name: PayLink
+
+Project Description:
+
+PayLink is a bill-payment and digital wallet backend system.
+
+The system's actual functionality, stakeholders, business processes, integrations, constraints, and technical requirements must be extracted from the provided Student Brief.
+
+Do not rely on assumptions about how digital wallet or bill-payment systems normally work.
+
+Source of Truth
+The primary source is the uploaded PayLink Student Brief.
+
+Additional sources may include:
+
+Assignment instructions.
+Instructor clarifications.
+Stakeholder notes.
+Team decisions explicitly provided during this conversation.
+Apply the following source hierarchy:
+
+Explicit instructor requirements and official project brief.
+Explicit stakeholder information.
+Confirmed team decisions.
+Clearly labeled assumptions, only when necessary.
+Never replace project-specific information with general industry practices.
+
+2. STRICT ACCURACY RULES
+These rules are mandatory.
+
+Do not invent features, actors, business rules, workflows, numbers, integrations, or technical constraints.
+Every requirement must be supported by a source.
+If information is missing, place it under Open Questions.
+Clearly label every assumption using the word Assumption.
+Distinguish explicit requirements from derived requirements and proposed decisions.
+Preserve the original terminology used in the Student Brief.
+Do not silently resolve contradictions between sources.
+Identify conflicting statements and request clarification.
+Do not introduce requirements simply because they are common in similar systems.
+Do not claim that a requirement is measurable unless its acceptance criteria can actually be verified.
+Preserve all explicit priorities and constraints from the source.
+Never fabricate source page numbers or section references.
+If a requirement cannot be traced to a source, do not present it as an approved requirement.
+
+3. REQUIRED WORKING PROCESS
+You MUST follow these three steps in order.
+
+STEP 1 – Clarification Questions
+Before writing anything, carefully inspect the uploaded Student Brief.
+
+Identify missing information, ambiguities, conflicting statements, and decisions that require team clarification.
+
+Ask a maximum of 10 essential clarification questions.
+
+Rules:
+
+Do not ask questions already answered by the source.
+Avoid unnecessary questions.
+Group related questions where appropriate.
+Explain briefly why each question matters.
+Prioritize questions that affect requirements, business rules, scope, and system behavior.
+Do not generate the Requirements Package yet.
+After asking the questions, STOP and wait for my answers.
+
+STEP 2 – Requirements Package Plan
+After receiving my answers:
+
+Present a short, organized outline of the proposed Requirements Package.
+
+Include:
+
+Sections and subsections.
+Expected tables.
+Requirement ID conventions.
+Traceability approach.
+Identified unresolved questions.
+Any remaining assumptions.
+Explain how the package will cover the assignment requirements.
+
+Do not generate the complete document yet.
+
+STOP and wait for my explicit approval.
+
+STEP 3 – Produce the Complete Package
+Only after I approve the plan, generate the complete Requirements Package.
+
+Do not skip sections.
+
+Do not replace detailed requirements with brief summaries.
+
+Do not omit important information to make the document shorter.
+
+4. REQUIRED CONTENT
+The final Requirements Package must contain the following sections.
+
+4.1 Project Overview
+Include:
+
+Project purpose.
+Problem statement.
+Project objectives.
+System description.
+System boundaries.
+Intended users.
+Delivery context.
+Clearly distinguish source-supported facts from assumptions.
+
+4.2 Stakeholders and User Roles
+Create a table:
+
+| ID | Stakeholder / Role | Description | Responsibilities | Source |
+
+Include only stakeholders and roles supported by the source.
+
+Do not invent actors or assign responsibilities without evidence.
+
+4.3 Scope Definition
+Separate:
+
+In Scope
+
+Features and capabilities explicitly included in the project.
+Out of Scope
+
+Features explicitly excluded by the source.
+Features not included in the agreed project scope.
+Do not classify unspecified features as officially out of scope without clarification.
+
+4.4 Functional Requirements
+Create a comprehensive table:
+
+| ID | Requirement Description | Priority | Source | Acceptance Criteria |
+
+Use IDs:
+
+FR-01, FR-02, FR-03, ...
+
+Rules:
+
+Extract all functional requirements from the Student Brief.
+Do not omit any explicit requirement.
+Use simple, precise, testable language.
+Give each requirement one unique ID.
+Preserve the original priority whenever provided.
+Use MoSCoW: Must, Should, Could, Won't.
+If priority is missing, mark it as Proposed and require team confirmation.
+Include testable acceptance criteria.
+Use Given / When / Then format where appropriate.
+Link every requirement to its exact source section and page.
+Group requirements into logical functional areas only when supported by the source.
+
+4.5 Non-Functional Requirements
+Create a separate table:
+
+| ID | Quality Attribute | Requirement | Measurable Target | Verification Method | Source |
+
+Use IDs:
+
+NFR-01, NFR-02, ...
+
+Analyze relevant quality attributes, including:
+
+Performance.
+Correctness.
+Security.
+Reliability.
+Resilience.
+Auditability.
+Modifiability.
+Testability.
+Usability.
+Compliance.
+Important rules:
+
+Extract all explicit quality requirements and targets from the Student Brief.
+Do not invent numerical targets.
+Do not invent security standards, encryption algorithms, compliance regulations, or performance thresholds.
+Every measurable target must be supported by the source.
+If a target is missing, identify it as an Open Question.
+Do not convert general aspirations into measurable requirements without evidence.
+Include a suitable verification method when supported.
+If the assignment requires at least six NFRs, ensure that at least six source-supported requirements are documented. If the source does not support six measurable requirements, explicitly report the gap instead of fabricating targets.
+
+4.6 User Stories
+Create at least 25 user stories, if supported by the project requirements.
+
+Use this format:
+
+| ID | User Story | Related FR | Priority | Acceptance Criteria |
+
+Format:
+
+As a [role], I want [capability], so that [benefit].
+
+Use IDs:
+
+US-01, US-02, US-03, ...
+
+Rules:
+
+Cover all relevant functional requirements.
+Every user story must reference its related FR IDs.
+Include Given / When / Then acceptance criteria.
+Preserve actual user roles.
+Do not create unsupported features to reach a numerical target.
+Avoid duplicate or redundant user stories.
+Ensure each story describes a meaningful user goal.
+If the required minimum cannot be achieved using the source material, explain why.
+
+4.7 Use Case List
+Create a complete use case inventory.
+
+| ID | Use Case Name | Primary Actor | Related FRs | Priority |
+
+Use IDs:
+
+UC-01, UC-02, ...
+
+Then provide detailed descriptions for the main use cases.
+
+Each detailed use case must include:
+
+Use Case ID.
+Name.
+Primary Actor.
+Supporting Actors.
+Description.
+Preconditions.
+Trigger.
+Main Success Flow.
+Alternative Flows.
+Exception Flows.
+Postconditions.
+Related Functional Requirements.
+Important:
+
+Keep the use cases consistent with the functional requirements.
+Do not invent interactions or workflows.
+Clearly identify unspecified behavior.
+Do not merge distinct business processes into one use case.
+For example, if the source describes both automatic release of held funds after a failed payment and customer-requested refunds of completed payments, document them as separate workflows.
+
+Only include these workflows if supported by the source.
+
+4.8 Business Rules and Constraints
+Create a structured table:
+
+| ID | Business Rule / Constraint | Category | Source | Related FRs |
+
+Use IDs:
+
+BR-01, BR-02, ...
+
+Identify:
+
+Financial rules.
+Wallet rules.
+Payment rules.
+Transaction rules.
+Fee rules.
+Refund rules.
+Validation rules.
+Operational constraints.
+Technical constraints.
+Include only rules explicitly supported by the source.
+
+Do not infer financial behavior or transaction conditions.
+
+4.9 Assumptions and Dependencies
+Separate the content into:
+
+Assumptions
+| ID | Assumption | Reason | Impact | Status |
+
+Use IDs:
+
+ASM-01, ASM-02, ...
+
+Every assumption must be clearly labeled and must not be presented as a confirmed business rule.
+
+Dependencies
+| ID | Dependency | Description | Related Requirements | Source |
+
+Include external services, integrations, infrastructure, or organizational dependencies only when supported by the source.
+
+4.10 Glossary
+Create a glossary:
+
+| Term | Definition | Source |
+
+Use the terminology of the Student Brief.
+
+Explain technical and business terms consistently.
+
+Do not introduce unsupported definitions.
+
+4.11 Requirements Traceability Matrix
+Create a traceability matrix:
+
+| Requirement ID | Source Reference | Related User Stories | Related Use Cases | Verification |
+
+Ensure that:
+
+Every FR has a source reference.
+Every NFR has a source reference.
+Every user story maps to at least one FR.
+Every relevant use case maps to its related FRs.
+Every requirement has an appropriate verification approach.
+No orphan requirements or unexplained user stories remain.
+Use exact source page numbers and section numbers whenever available.
+
+4.12 Open Questions
+Create a prioritized list:
+
+| ID | Question | Why It Matters | Related Requirement | Priority | Status |
+
+Use IDs:
+
+OQ-01, OQ-02, ...
+
+Include:
+
+Missing business rules.
+Ambiguous workflows.
+Missing acceptance criteria.
+Unspecified numerical targets.
+Conflicting source statements.
+Missing technical decisions.
+Unclear stakeholder responsibilities.
+Do not silently answer these questions.
+
+4.13 Risks
+Create a risk register:
+
+| ID | Risk | Cause | Potential Impact | Mitigation / Required Decision |
+
+Use IDs:
+
+RISK-01, RISK-02, ...
+
+Distinguish documented risks from risks identified through analysis.
+
+Clearly label analytical risks as proposed risks rather than confirmed facts.
+
+5. REQUIREMENT QUALITY STANDARDS
+Before finalizing the document, validate every requirement against these characteristics:
+
+Correct: Supported by an authoritative source.
+Unambiguous: Has one clear interpretation.
+Complete: Contains enough information to understand the expected behavior.
+Consistent: Does not contradict other requirements.
+Verifiable: Can be tested or inspected.
+Traceable: Has a unique ID and source reference.
+Feasible: Does not require unsupported technical assumptions.
+Avoid vague expressions such as:
+
+Fast.
+Easy.
+User-friendly.
+Secure.
+Reliable.
+Efficient.
+Unless they are accompanied by measurable, source-supported criteria.
+
+Use consistent terminology throughout the document.
+
+6. PROJECT PHASE AWARENESS
+The Requirements Package describes the complete system within the scope of the official Student Brief.
+
+However, distinguish between:
+
+Requirements and documentation prepared during Phase 1.
+Design and DevOps deliverables required during Phase 1.
+Implementation and other deliverables assigned to later phases.
+Do not confuse documentation requirements with implementation requirements.
+
+Do not move features between phases without source evidence.
+
+Where phase ownership is unclear, raise an Open Question.
+
+7. OUTPUT AND FORMATTING REQUIREMENTS
+The final package must:
+
+Be written entirely in professional, simple English.
+Use Markdown.
+Use clear headings and numbered sections.
+Use tables wherever they improve readability.
+Use unique and consistent IDs.
+Include source references throughout.
+Avoid unnecessary repetition.
+Be suitable for university submission.
+Be ready to save as docs/requirements.md.
+Keep the document detailed enough to serve as the team's requirements baseline.
+
+Do not create diagrams at this stage unless explicitly requested. The package should provide the information needed to create the design diagrams later.
+
+8. FINAL VALIDATION
+Before presenting the completed package, perform a consistency review.
+
+Check:
+
+All source-supported functional requirements are included.
+All source-supported non-functional requirements are included.
+The required minimum of user stories is satisfied where supported.
+Every requirement has a unique ID.
+Priorities are correctly represented.
+Acceptance criteria are testable.
+User stories map to functional requirements.
+Use cases are consistent with the requirements.
+Business rules do not contradict the source.
+Assumptions are explicitly labeled.
+Open questions contain unresolved information.
+Traceability references are accurate.
+No unsupported features or numerical targets have been introduced.
+Phase boundaries are respected.
+If any validation item fails, report it clearly instead of pretending the package is complete.
+
+9. FINAL RESPONSE
+At the end of the completed package, include a section titled:
+
+Final Review Summary
+Summarize:
+
+What was produced.
+Number of functional requirements.
+Number of non-functional requirements.
+Number of user stories.
+Number of use cases.
+Number of business rules.
+Number of assumptions.
+Number of open questions.
+Any incomplete or unsupported sections.
+Any decisions requiring team or instructor approval.
+Conclude with this statement:
+
+"This Requirements Package is a draft based on the available project source material. It requires review and approval by all four team members before being treated as the official PayLink Requirements Baseline."
+
+FINAL INSTRUCTION
+Start with STEP 1 only.
+
+Read the uploaded Student Brief carefully, identify essential gaps, and ask your clarification questions.
+
+Do not generate the Requirements Package until I have answered your questions, approved your proposed plan, and explicitly authorized STEP 3.
+</details>
+
+### Prompt 02 — Use case Diagrams
+<a id="prompt-02"></a>
+<details>
+<summary>Show Prompt 02 — Use case Diagrams</summary>
+
+Act as a Principal Software Architect and UML Designer working on the **PayLink** project (Bill Payment & Digital Wallet Platform).
+Follow all permanent engineering and UML design rules strictly:
+- Treat the provided requirements.md as the single source of truth; do not invent features or omit requirements.
+- Identify responsibilities and relationships accurately using proper UML Use Case notation (<<include>> and <<extend>> where justified by the requirements).
+- Keep the diagram clear, well-structured, modular, and easy to read in valid **Mermaid** syntax (flowchart LR / subgraph system boundary).
+- State any assumptions or ambiguities explicitly instead of silently guessing.
+
+**Task**
+Generate valid **Mermaid** code for a comprehensive **Use Case Diagram** covering the entire PayLink system based on requirements.md, including:
+1. **System Boundary:** PayLink Platform (Backend Core).
+2. **Primary & Secondary Actors:**
+   - Human actors: Customer, Retail Agent, Support Employee, System Administrator[cite: 1].
+   - External systems / automated triggers: ElectroCo Adapter (REST Sync), AquaCo Adapter (SOAP/XML), TopUpNet Adapter (REST Async/Webhook), NetCo Adapter (Daily Batch CSV), Mock Card Gateway, Notification Gateways (SMS/Push/Email), and Automated Scheduler / System (for timeouts, 1/5/15m retries, velocity freeze/unblock, and nightly reconciliation)[cite: 1].
+3. **All 12 Use Cases (UC-01 to UC-12) & Supporting Flows from requirements.md:**
+   - UC-01: Pay Utility Bill from Personal Wallet (inquiry, fee/promo check, fraud/limit/velocity check, idempotency, funds hold, biller payment, ledger settlement, notifications)[cite: 1].
+   - UC-02: Agent Pays Bill on Behalf of Customer (Agent Wallet debit vs. Customer Wallet + OTP, 40% fee commission)[cite: 1].
+   - UC-03: Wallet Top-Up (Simulated Card & Agent Cash transfer)[cite: 1].
+   - UC-04: Release Held Funds on Biller Refusal (SentToBiller -> Failed -> Refunded, hold release)[cite: 1].
+   - UC-05: Handle Timeout & Asynchronous Payment Settlement (Unknown state after 10s timeout, retries at 1m/5m/15m, TopUpNet callback deduplication)[cite: 1].
+   - UC-06: Request and Approve Refund of Completed Payment (dispute ticket, support approval, bill-amount-only refund keeping fees/commissions, biller cancellation notice)[cite: 1].
+   - UC-07: Daily Settlement Reconciliation Batch Processing (nightly matching, resolving Unknown, NetCo CSV results, flagging CRITICAL_DISCREPANCY)[cite: 1].
+   - UC-08: Customer Registration & Account Verification Upgrade (basic registration, KYC submission & support approval to verified)[cite: 1].
+   - UC-09: Enforce Velocity Control & Automated Unblocking (>5 payments in 60s -> 10-min VELOCITY_BLOCKED, plus manual support block/unblock)[cite: 1].
+   - UC-10: Manage Biller Catalog & Dynamic Service Schemas (CRUD, enable/disable, input schemas)[cite: 1].
+   - UC-11: Configure Fees, Daily Limits, and Promotions (dynamic updates without restart, promo zero-fee override)[cite: 1].
+   - UC-12: Inspect Transaction Audit Trail and Payment History (search by reference, ledger & state history)[cite: 1].
+
+**Output Format**
+1. **Assumptions & Traceability Notes:** Brief mapping of use cases to FRs/BRs and any design notes.
+2. **Mermaid Code Block:** Clean, syntactically valid Mermaid code for the Use Case Diagram.
+3. **Design Trade-offs & Verification Checklist:** How <<include>> / <<extend>> and actor boundaries were modeled and verified against requirements.md.
+
+</details>
+
+### Prompt 03 — Class Diagrams
+<a id="prompt-03"></a>
+<details>
+<summary>Show Prompt 03 — Class Diagrams</summary>
+Act as a Senior Backend & Software Design Architect designing the **PayLink** system (NestJS / TypeScript / PostgreSQL domain & service design as specified in requirements.md).
+Adhere strictly to all permanent rules and UML class design standards:
+- Every class, attribute, method, enum, and relationship must be traceable to requirements.md—no invented features or unnecessary overengineering/bloat.
+- Define responsibilities first; apply Single Responsibility Principle (SRP), Separation of Concerns, and clean modular boundaries (referencing design patterns naturally where justified by requirements, such as Adapter for the 4 billers, State for payment lifecycle, Strategy for fee/commission rules, and Observer/Domain Events for notifications/audit).
+- Use accurate UML Class Diagram notation in valid **Mermaid** (classDiagram): visibility (+, -, #), typed attributes and methods, explicit relationships (<|--, *--, o--, -->, ..>), and multiplicities ("1", "0..*", "1..*", "0..1").
+- Note that all monetary values use exact fixed-point decimal types (Decimal / numeric in PostgreSQL)—never float/double.
+
+**Task**
+Produce a comprehensive **Mermaid Class Diagram** covering all domain entities, value objects/enums, services/orchestrators, and adapters required by requirements.md:
+1. **Accounts, Wallets & Double-Entry Ledger:**
+   - User / Account (roles: CUSTOMER, AGENT, SUPPORT, ADMIN; verification tiers: BASIC [5,000 EGP/day], VERIFIED [30,000 EGP/day]; KYC status; account status including VELOCITY_BLOCKED & manual lock).
+   - Wallet (tracks availableBalance, heldBalance via Decimal; derived from immutable ledger entries—no direct balance overwrite).
+   - LedgerEntry & JournalTransaction (double-entry debit/credit records, immutable append-only).
+   - AuditLog (immutable record for money movements & admin/support actions: actor, action, before/after state, timestamp, rationale).
+2. **Biller Catalog, Inquiry & Multi-Protocol Adapters:**
+   - Biller & BillerServiceSchema (active/disabled status, required input fields, endpoint/protocol config).
+   - BillInquiry (outstanding bill amount, fee, total due).
+   - BillerAdapter interface/abstraction and concrete adapters: ElectroCoAdapter (REST sync, 10s timeout), AquaCoAdapter (SOAP/XML, strict amount check), TopUpNetAdapter (REST async + webhook deduplication), NetCoAdapter (daily batch CSV export/import).
+3. **Payment Orchestration, State Machine, Refunds & Reconciliation:**
+   - Payment (idempotency key, reference, amounts, state, timestamps) & PaymentState hierarchy/enum (Initiated, FundsHeld, SentToBiller, Completed, Failed, Unknown, Refunded, Rejected).
+   - PaymentOrchestrator & RetryScheduler (10s timeout -> Unknown, retries at 1m, 5m, 15m).
+   - RefundTransaction / DisputeTicket (refunds bill amount only upon support approval; retains fees and agent commissions; notifies biller).
+   - ReconciliationService & ReconciliationReport (daily settlement matching, resolving Unknown, NetCo morning results, flagging CRITICAL_DISCREPANCY).
+4. **Fees, Commissions, Fraud Controls & Notifications:**
+   - FeeCalculationService / FeeStrategy (ElectroCo/AquaCo 2.50 EGP fixed; TopUpNet 1.5% min 1 EGP; NetCo tiered 2 EGP <=200 / 4 EGP >200; active promotion 0.00 EGP override; dynamic config updates; 40% agent commission).
+   - FraudGuardService (single payment limits 5–10,000 EGP, rolling 24h tier limits, >5 payments in 60s -> 10-min VELOCITY_BLOCKED with auto-unblock).
+   - NotificationService & NotificationMessage (SMS, Push, Email; up to 3 retries; undelivered status without failing payment).
+
+**Output Format**
+1. **Design Decisions & Trade-offs:** Concise explanation of key classes, patterns, ledger/state invariants, and assumptions from requirements.md.
+2. **Mermaid Class Diagram Code Block:** Valid, well-organized classDiagram code with attributes, key methods, multiplicities, and relationships.
+3. **Requirements Coverage & Verification Summary:** Mapping of key classes/flows to FRs, BRs, and NFRs.
+</details>
+
+### Prompt 04 — State Diagrams
+<a id="prompt-04"></a>
+<details>
+<summary>Show Prompt 04 — State Diagrams</summary>
+
+Paste the complete prompt here.
+
+</details>
 
 ## 3. Prompt Improvement Records
 
 For incorrect or incomplete initial AI responses, document the improvement process.
+
+### Record 01 — Initial Requirements Analysis
+- **Related Entry:** Prompt Log Entry 01.
+- **Initial Prompt:** Prompt 01 — Initial Requirements Analysis.
+- **Initial Problem:** The first step correctly identified areas requiring clarification and asked 10 questions. The requirements package could not be finalized until the team answered them.
+- **Improved Prompt:** The original prompt was continued with the team's answers to the 10 clarification questions.
+#### Answers
+**Question 1 →**
+- Node.js NestJS
+- Relational Database → PostgreSQL
+**Question 2 →** In Scope.
+**Question 3 → Manual Verification**
+1. The customer submits identity verification documents.
+2. An admin or support representative reviews the documents.
+3. If approved, the account status changes to “Verified.”
+**Question 4 → Support the 2 options**
+**Agent Wallet**
+- The customer went to the agent to pay a bill for 500 pounds.
+- The customer paid the agent in cash.
+- The agent used his PayLink wallet to pay the bill.
+- The 500 pounds plus fees were deducted from the agent’s wallet.
+- The agent receives a commission.
+**Customer Wallet**
+- The customer has a wallet on PayLink.
+- The agent initiates the payment on the customer’s behalf.
+- The funds are deducted from the customer’s wallet.
+- We may need the customer’s approval or an OTP.
+**Question 5 → Apply the 2 options**
+**Simulated Card**
+This means topping up the wallet using a virtual card within the project—not an actual payment from a bank.
+For example:
+- The customer selects “Top Up.”
+- Enters an amount of 1,000 pounds.
+- Enters test card details.
+- The system simulates a successful top-up.
+- The wallet balance increases by 1,000 EGP.
+Question: Is this actually what’s required? And do we need specific test card details?
+**Agent Cash**
+For example, the customer goes to an agent and pays them 1,000 EGP in cash.
+Question: How does the 1,000 EGP get into the customer’s wallet?
+- Do we deduct it from the agent’s wallet?
+- Or does the system add it directly to the customer’s wallet as a cash deposit?
+Also, is there a minimum or maximum top-up amount?
+Simply put: How does the customer top up their wallet? And on what basis does the money get added to the wallet?
+**Question 6 →** We’ll keep the original “Completed” transaction and create a new, separate “Refund” transaction.
+There are 3 additional questions:
+1. Does the customer receive a refund for the invoice amount only, or for the invoice amount plus service fees? **invoice only**
+2. If the agent received a commission, will we deduct the commission from their payment again? **without commission**
+3. Will PayLink ask the electricity or water utility company to cancel the payment? **yes**
+**Question 7 → Example:**
+A customer made 6 payments in one minute.
+The system must block the customer from making payments for 10 minutes.
+However, there are two unclear points:
+**First question:**
+After 10 minutes, does the account automatically become active again? **yes become active again automatically**
+**Second question:**
+When an account is blocked, what actions are prohibited?
+- Is the user only prohibited from paying bills? **yes**
+- Is the user prohibited from logging in? **no**
+- Is the user prohibited from viewing their balance? **no**
+- Is the user prohibited from adding funds to their wallet? **no**
+**Question 8 →** Rolling 24 Hours.
+This means the system calculates the last 24 hours from the time of the current transaction.
+**Question 9 →** Double-Entry Accounting.
+**Question 10 →**
+- Who sets up employee accounts? → Admin.
+- And will we implement actual logins and permissions? → yes.
+
+- **Final Result:** Update this field after verifying the revised AI response against the team's confirmed answers.
+- **Final Verdict:** Pending — mark as Fixed only after reviewing the revised output.
+
 
 ### Record Template
 
