@@ -482,7 +482,7 @@ Do not generate the Requirements Package until I have answered your questions, a
 Act as a Principal Software Architect and UML Designer working on the **PayLink** project (Bill Payment & Digital Wallet Platform).
 Follow all permanent engineering and UML design rules strictly:
 - Treat the provided requirements.md as the single source of truth; do not invent features or omit requirements.
-- Identify responsibilities and relationships accurately using proper UML Use Case notation (<<include>> and <<extend>> where justified by the requirements).
+- Identify responsibilities and relationships accurately using proper UML Use Case notation (`<<include>>` and `<<extend>>` where justified by the requirements).
 - Keep the diagram clear, well-structured, modular, and easy to read in valid **Mermaid** syntax (flowchart LR / subgraph system boundary).
 - State any assumptions or ambiguities explicitly instead of silently guessing.
 
@@ -509,7 +509,7 @@ Generate valid **Mermaid** code for a comprehensive **Use Case Diagram** coverin
 **Output Format**
 1. **Assumptions & Traceability Notes:** Brief mapping of use cases to FRs/BRs and any design notes.
 2. **Mermaid Code Block:** Clean, syntactically valid Mermaid code for the Use Case Diagram.
-3. **Design Trade-offs & Verification Checklist:** How <<include>> / <<extend>> and actor boundaries were modeled and verified against requirements.md.
+3. **Design Trade-offs & Verification Checklist:** How `<<include>>` / `<<extend>>` and actor boundaries were modeled and verified against requirements.md.
 
 </details>
 
@@ -522,7 +522,7 @@ Act as a Senior Backend & Software Design Architect designing the **PayLink** sy
 Adhere strictly to all permanent rules and UML class design standards:
 - Every class, attribute, method, enum, and relationship must be traceable to requirements.md—no invented features or unnecessary overengineering/bloat.
 - Define responsibilities first; apply Single Responsibility Principle (SRP), Separation of Concerns, and clean modular boundaries (referencing design patterns naturally where justified by requirements, such as Adapter for the 4 billers, State for payment lifecycle, Strategy for fee/commission rules, and Observer/Domain Events for notifications/audit).
-- Use accurate UML Class Diagram notation in valid **Mermaid** (classDiagram): visibility (+, -, #), typed attributes and methods, explicit relationships (<|--, *--, o--, -->, ..>), and multiplicities ("1", "0..*", "1..*", "0..1").
+- Use accurate UML Class Diagram notation in valid **Mermaid** (classDiagram): visibility (+, -, #), typed attributes and methods, explicit relationships (`<|--`, `*--`, `o--`, `-->`, `..>`), and multiplicities (`"1"`, `"0..*"`, `"1..*"`, `"0..1"`).
 - Note that all monetary values use exact fixed-point decimal types (Decimal / numeric in PostgreSQL)—never float/double.
 
 **Task**
@@ -671,6 +671,26 @@ Tasks
 - Model the refund sequence.
 - Show how held funds are released.
 - Show relevant failure handling.
+
+give me a mermaid UML in md file
+
+</details>
+
+### Prompt 07 — ER Diagram
+<a id="prompt-07"></a>
+<details>
+<summary>Show Prompt 07 — ER Diagram</summary>
+
+now i want ERD Diagram
+
+Objective
+Design the PayLink relational database schema.
+
+Tasks
+- Identify entities.
+- Define attributes and primary keys.
+- Define foreign keys and relationships.
+- Verify consistency with requirements.
 
 give me a mermaid UML in md file
 
