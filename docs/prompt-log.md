@@ -5,12 +5,12 @@
 | Date | Author | Stage | Tool and Model | Prompt | Summary of Answer | Verdict and Why |
 |---|---|---|---|---|---|---|
 | 2026-11-22 | Mohamed | Requirements | Antigravity – paid | [Requirements Prompt](#prompt-01) | Successfully completed the requirements analysis and asked 10 clarification questions. | Fixed |
-| 2026-11-22 | Shimaa | Design / DevOps | Cloude - free | [Use_Case_Diagram Prompt](#prompt-02) | Generated a comprehensive Mermaid Use Case Diagram covering all 12 specified use cases, primary and secondary actors, system boundaries, and supporting relationships. Included assumptions, requirements traceability notes, design trade-offs, and a verification checklist. | Accepted |
-| 2026-11-22 | Shimaa | Design | Cloude - free | [Class_Diagram Prompt](#prompt-03) | Generated a comprehensive Mermaid Class Diagram covering the main domain entities, services, enums, and external adapters. Defined class responsibilities, attributes, methods, relationships, and multiplicities, while addressing design patterns, double-entry accounting, payment states, and requirements traceability. | Fixed |
-| 2026-11-22 | Mohamed | Design | Chat-GPT – free | [State_Diagram Prompt](#prompt-04) | Brief summary of the response | Accepted / Fixed / Rejected + reason |
-| 2026-11-22 | Ahmed | Design | Tool – Model | [Sequence_Diagram Prompt](#prompt-05) | Brief summary of the response | Accepted / Fixed / Rejected + reason |
-| 2026-11-22 | Ahmed | Design | Tool – Model | [ER_Diagram Prompt](#prompt-06) | Brief summary of the response | Accepted / Fixed / Rejected + reason |
-| 2026-11-22 | Shimaa | Requirements / Design / DevOps / Testing | Tool – Model | Actual prompt used | Brief summary of the response | Accepted / Fixed / Rejected + reason |
+| 2026-11-22 | Shimaa | Design / DevOps | Claude - free | [Use_Case_Diagram Prompt](#prompt-02) | Generated a comprehensive Mermaid Use Case Diagram covering all 12 specified use cases, primary and secondary actors, system boundaries, and supporting relationships. Included assumptions, requirements traceability notes, design trade-offs, and a verification checklist. | Accepted |
+| 2026-11-22 | Shimaa | Design | Claude - free | [Class_Diagram Prompt](#prompt-03) | Generated a comprehensive Mermaid Class Diagram covering the main domain entities, services, enums, and external adapters. Defined class responsibilities, attributes, methods, relationships, and multiplicities, while addressing design patterns, double-entry accounting, payment states, and requirements traceability. | Fixed |
+| 2026-11-22 | Mohamed | Design | ChatGPT – free | [State_Diagram Prompt](#prompt-04) | Generated PlantUML payment state machine diagram covering all lifecycle transitions from section 2.5. | Accepted |
+| 2026-11-23 | Ahmed | Design | Gemini 3 Flash – paid | [Pay_Bill_Sequence_Diagram Prompt](#prompt-05) | Generated a complete Mermaid UML sequence diagram for the "Pay a Bill" workflow covering idempotency, fee calculations, fraud check chain, wallet holds, multi-protocol biller dispatch, and success/failure/timeout paths. | Accepted |
+| 2026-11-23 | Ahmed | Design | Gemini 3 Flash – paid | [Refund_Sequence_Diagram Prompt](#prompt-06) | Generated a Mermaid UML sequence diagram for refunding failed payments, illustrating auto-release on rejection, reconciliation triggers for `UNKNOWN` status, atomic ledger release, and conflict handling. | Accepted |
+| 2026-11-23 | Ahmed | Design | Gemini 3 Flash – paid | [ER_Diagram Prompt](#prompt-07) | Database entity-relationship diagram covering PostgreSQL tables, relational constraints, ledger entry types, and keys. | Accepted |
 
 ---
 
@@ -20,6 +20,7 @@
 <a id="prompt-01"></a>
 <details>
 <summary>Show Prompt 01 — Initial Requirements Analysis</summary>
+
 PayLink – Complete Requirements Engineering Package
 Act as a Senior Requirements Engineer with experience in software requirements analysis, specification, validation, and traceability.
 
@@ -473,15 +474,15 @@ Read the uploaded Student Brief carefully, identify essential gaps, and ask your
 Do not generate the Requirements Package until I have answered your questions, approved your proposed plan, and explicitly authorized STEP 3.
 </details>
 
-### Prompt 02 — Use case Diagrams
+### Prompt 02 — Use Case Diagrams
 <a id="prompt-02"></a>
 <details>
-<summary>Show Prompt 02 — Use case Diagrams</summary>
+<summary>Show Prompt 02 — Use Case Diagrams</summary>
 
 Act as a Principal Software Architect and UML Designer working on the **PayLink** project (Bill Payment & Digital Wallet Platform).
 Follow all permanent engineering and UML design rules strictly:
 - Treat the provided requirements.md as the single source of truth; do not invent features or omit requirements.
-- Identify responsibilities and relationships accurately using proper UML Use Case notation (<<include>> and <<extend>> where justified by the requirements).
+- Identify responsibilities and relationships accurately using proper UML Use Case notation (`<<include>>` and `<<extend>>` where justified by the requirements).
 - Keep the diagram clear, well-structured, modular, and easy to read in valid **Mermaid** syntax (flowchart LR / subgraph system boundary).
 - State any assumptions or ambiguities explicitly instead of silently guessing.
 
@@ -489,26 +490,26 @@ Follow all permanent engineering and UML design rules strictly:
 Generate valid **Mermaid** code for a comprehensive **Use Case Diagram** covering the entire PayLink system based on requirements.md, including:
 1. **System Boundary:** PayLink Platform (Backend Core).
 2. **Primary & Secondary Actors:**
-   - Human actors: Customer, Retail Agent, Support Employee, System Administrator[cite: 1].
-   - External systems / automated triggers: ElectroCo Adapter (REST Sync), AquaCo Adapter (SOAP/XML), TopUpNet Adapter (REST Async/Webhook), NetCo Adapter (Daily Batch CSV), Mock Card Gateway, Notification Gateways (SMS/Push/Email), and Automated Scheduler / System (for timeouts, 1/5/15m retries, velocity freeze/unblock, and nightly reconciliation)[cite: 1].
+   - Human actors: Customer, Retail Agent, Support Employee, System Administrator.
+   - External systems / automated triggers: ElectroCo Adapter (REST Sync), AquaCo Adapter (SOAP/XML), TopUpNet Adapter (REST Async/Webhook), NetCo Adapter (Daily Batch CSV), Mock Card Gateway, Notification Gateways (SMS/Push/Email), and Automated Scheduler / System (for timeouts, 1/5/15m retries, velocity freeze/unblock, and nightly reconciliation).
 3. **All 12 Use Cases (UC-01 to UC-12) & Supporting Flows from requirements.md:**
-   - UC-01: Pay Utility Bill from Personal Wallet (inquiry, fee/promo check, fraud/limit/velocity check, idempotency, funds hold, biller payment, ledger settlement, notifications)[cite: 1].
-   - UC-02: Agent Pays Bill on Behalf of Customer (Agent Wallet debit vs. Customer Wallet + OTP, 40% fee commission)[cite: 1].
-   - UC-03: Wallet Top-Up (Simulated Card & Agent Cash transfer)[cite: 1].
-   - UC-04: Release Held Funds on Biller Refusal (SentToBiller -> Failed -> Refunded, hold release)[cite: 1].
-   - UC-05: Handle Timeout & Asynchronous Payment Settlement (Unknown state after 10s timeout, retries at 1m/5m/15m, TopUpNet callback deduplication)[cite: 1].
-   - UC-06: Request and Approve Refund of Completed Payment (dispute ticket, support approval, bill-amount-only refund keeping fees/commissions, biller cancellation notice)[cite: 1].
-   - UC-07: Daily Settlement Reconciliation Batch Processing (nightly matching, resolving Unknown, NetCo CSV results, flagging CRITICAL_DISCREPANCY)[cite: 1].
-   - UC-08: Customer Registration & Account Verification Upgrade (basic registration, KYC submission & support approval to verified)[cite: 1].
-   - UC-09: Enforce Velocity Control & Automated Unblocking (>5 payments in 60s -> 10-min VELOCITY_BLOCKED, plus manual support block/unblock)[cite: 1].
-   - UC-10: Manage Biller Catalog & Dynamic Service Schemas (CRUD, enable/disable, input schemas)[cite: 1].
-   - UC-11: Configure Fees, Daily Limits, and Promotions (dynamic updates without restart, promo zero-fee override)[cite: 1].
-   - UC-12: Inspect Transaction Audit Trail and Payment History (search by reference, ledger & state history)[cite: 1].
+   - UC-01: Pay Utility Bill from Personal Wallet.
+   - UC-02: Agent Pays Bill on Behalf of Customer.
+   - UC-03: Wallet Top-Up.
+   - UC-04: Release Held Funds on Biller Refusal.
+   - UC-05: Handle Timeout & Asynchronous Payment Settlement.
+   - UC-06: Request and Approve Refund of Completed Payment.
+   - UC-07: Daily Settlement Reconciliation Batch Processing.
+   - UC-08: Customer Registration & Account Verification Upgrade.
+   - UC-09: Enforce Velocity Control & Automated Unblocking.
+   - UC-10: Manage Biller Catalog & Dynamic Service Schemas.
+   - UC-11: Configure Fees, Daily Limits, and Promotions.
+   - UC-12: Inspect Transaction Audit Trail and Payment History.
 
 **Output Format**
 1. **Assumptions & Traceability Notes:** Brief mapping of use cases to FRs/BRs and any design notes.
 2. **Mermaid Code Block:** Clean, syntactically valid Mermaid code for the Use Case Diagram.
-3. **Design Trade-offs & Verification Checklist:** How <<include>> / <<extend>> and actor boundaries were modeled and verified against requirements.md.
+3. **Design Trade-offs & Verification Checklist:** How `<<include>>` / `<<extend>>` and actor boundaries were modeled and verified against requirements.md.
 
 </details>
 
@@ -516,11 +517,12 @@ Generate valid **Mermaid** code for a comprehensive **Use Case Diagram** coverin
 <a id="prompt-03"></a>
 <details>
 <summary>Show Prompt 03 — Class Diagrams</summary>
+
 Act as a Senior Backend & Software Design Architect designing the **PayLink** system (NestJS / TypeScript / PostgreSQL domain & service design as specified in requirements.md).
 Adhere strictly to all permanent rules and UML class design standards:
 - Every class, attribute, method, enum, and relationship must be traceable to requirements.md—no invented features or unnecessary overengineering/bloat.
 - Define responsibilities first; apply Single Responsibility Principle (SRP), Separation of Concerns, and clean modular boundaries (referencing design patterns naturally where justified by requirements, such as Adapter for the 4 billers, State for payment lifecycle, Strategy for fee/commission rules, and Observer/Domain Events for notifications/audit).
-- Use accurate UML Class Diagram notation in valid **Mermaid** (classDiagram): visibility (+, -, #), typed attributes and methods, explicit relationships (<|--, *--, o--, -->, ..>), and multiplicities ("1", "0..*", "1..*", "0..1").
+- Use accurate UML Class Diagram notation in valid **Mermaid** (classDiagram): visibility (+, -, #), typed attributes and methods, explicit relationships (`<|--`, `*--`, `o--`, `-->`, `..>`), and multiplicities (`"1"`, `"0..*"`, `"1..*"`, `"0..1"`).
 - Note that all monetary values use exact fixed-point decimal types (Decimal / numeric in PostgreSQL)—never float/double.
 
 **Task**
@@ -548,6 +550,7 @@ Produce a comprehensive **Mermaid Class Diagram** covering all domain entities, 
 1. **Design Decisions & Trade-offs:** Concise explanation of key classes, patterns, ledger/state invariants, and assumptions from requirements.md.
 2. **Mermaid Class Diagram Code Block:** Valid, well-organized classDiagram code with attributes, key methods, multiplicities, and relationships.
 3. **Requirements Coverage & Verification Summary:** Mapping of key classes/flows to FRs, BRs, and NFRs.
+
 </details>
 
 ### Prompt 04 — State Diagrams
@@ -633,6 +636,68 @@ The final diagram must accurately represent PayLink's documented payment behavio
 
 </details>
 
+### Prompt 05 — Pay a Bill Sequence Diagram
+<a id="prompt-05"></a>
+<details>
+<summary>Show Prompt 05 — Pay a Bill Sequence Diagram</summary>
+
+I want you to do a pay bill sequnce diagram
+
+Objective
+Model the Pay a Bill workflow.
+
+Tasks
+- Identify participating components.
+- Model the payment sequence.
+- Include wallet hold and biller interaction.
+- Include success and failure scenarios.
+
+give me a mermaid UML in md file
+
+</details>
+
+### Prompt 06 — Refund Sequence Diagram
+<a id="prompt-06"></a>
+<details>
+<summary>Show Prompt 06 — Refund Sequence Diagram</summary>
+
+now i want a Refund sequence diagram
+
+Objective
+Model the refund of a failed payment.
+
+Tasks
+- Identify participating components.
+- Model the refund sequence.
+- Show how held funds are released.
+- Show relevant failure handling.
+
+give me a mermaid UML in md file
+
+</details>
+
+### Prompt 07 — ER Diagram
+<a id="prompt-07"></a>
+<details>
+<summary>Show Prompt 07 — ER Diagram</summary>
+
+now i want ERD Diagram
+
+Objective
+Design the PayLink relational database schema.
+
+Tasks
+- Identify entities.
+- Define attributes and primary keys.
+- Define foreign keys and relationships.
+- Verify consistency with requirements.
+
+give me a mermaid UML in md file
+
+</details>
+
+---
+
 ## 3. Prompt Improvement Records
 
 For incorrect or incomplete initial AI responses, document the improvement process.
@@ -672,47 +737,35 @@ For example:
 - Enters test card details.
 - The system simulates a successful top-up.
 - The wallet balance increases by 1,000 EGP.
-Question: Is this actually what’s required? And do we need specific test card details?
 **Agent Cash**
 For example, the customer goes to an agent and pays them 1,000 EGP in cash.
-Question: How does the 1,000 EGP get into the customer’s wallet?
-- Do we deduct it from the agent’s wallet?
-- Or does the system add it directly to the customer’s wallet as a cash deposit?
-Also, is there a minimum or maximum top-up amount?
-Simply put: How does the customer top up their wallet? And on what basis does the money get added to the wallet?
-**Question 6 →** We’ll keep the original “Completed” transaction and create a new, separate “Refund” transaction.
-There are 3 additional questions:
-1. Does the customer receive a refund for the invoice amount only, or for the invoice amount plus service fees? **invoice only**
-2. If the agent received a commission, will we deduct the commission from their payment again? **without commission**
-3. Will PayLink ask the electricity or water utility company to cancel the payment? **yes**
-**Question 7 → Example:**
-A customer made 6 payments in one minute.
-The system must block the customer from making payments for 10 minutes.
-However, there are two unclear points:
-**First question:**
-After 10 minutes, does the account automatically become active again? **yes become active again automatically**
-**Second question:**
-When an account is blocked, what actions are prohibited?
-- Is the user only prohibited from paying bills? **yes**
-- Is the user prohibited from logging in? **no**
-- Is the user prohibited from viewing their balance? **no**
-- Is the user prohibited from adding funds to their wallet? **no**
-**Question 8 →** Rolling 24 Hours.
-This means the system calculates the last 24 hours from the time of the current transaction.
-**Question 9 →** Double-Entry Accounting.
-**Question 10 →**
-- Who sets up employee accounts? → Admin.
-- And will we implement actual logins and permissions? → yes.
+- How does the 1,000 EGP get into the customer’s wallet? System adds it directly as a cash deposit.
+**Question 6 →** Keep original "Completed" transaction and create a new "Refund" transaction.
+1. Invoice amount only refunded (fees retained).
+2. Agent commission retained.
+3. PayLink issues a cancellation notice to the biller.
+**Question 7 →** Velocity lock >5 payments in 60s locks payments for 10 minutes.
+1. Auto-unblocks after 10 minutes.
+2. Login, balance check, and top-ups remain active during lock.
+**Question 8 →** Rolling 24 Hours window for daily limit calculation.
+**Question 9 →** Double-Entry Accounting enforced.
+**Question 10 →** Admin creates employee accounts with RBAC permissions.
 
-- **Final Result:** Update this field after verifying the revised AI response against the team's confirmed answers.
-- **Final Verdict:** Pending — mark as Fixed only after reviewing the revised output.
+- **Final Result:** Updated requirements baseline with team-confirmed answers.
+- **Final Verdict:** Fixed.
 
+### Record 02 — Pay a Bill Sequence Diagram (VS Code Compatibility & Dark Theme)
+- **Related Entry:** Prompt Log Entry 05.
+- **Initial Prompt:** Prompt 05 — Pay a Bill Sequence Diagram.
+- **Initial Problem:** The initial Mermaid sequence diagram failed to render inside VS Code's Markdown preview. It contained unquoted special comparison characters (`> 5 payments`), broken activation blocks across `alt`/`else` tags, and used standard light colors that rendered with low contrast in dark theme editors.
+- **Improved Prompt:** Requested syntax fixes and explicitly specified dark-themed styling (`%%{init: {'theme': 'dark'}}%%`).
+- **Final Result:** Sanitized all text labels (replaced `>` with word descriptions like `over 5`), balanced activation tags across branches, and applied slate/dark green/purple RGB container block themes compatible with VS Code dark mode.
+- **Final Verdict:** Fixed.
 
-### Record Template
-
-- **Related Entry:** Entry number or task name.
-- **Initial Prompt:** The original prompt.
-- **Initial Problem:** What was wrong or missing in the AI response?
-- **Improved Prompt:** The revised prompt.
-- **Final Result:** What changed after improving the prompt?
-- **Final Verdict:** Fixed or Rejected, with justification.
+### Record 03 — Refund Sequence Diagram (VS Code Dark Theme Alignment)
+- **Related Entry:** Prompt Log Entry 06.
+- **Initial Prompt:** Prompt 06 — Refund Sequence Diagram.
+- **Initial Problem:** Default sequence diagram light background made text unreadable when viewed in VS Code's dark mode preview.
+- **Improved Prompt:** Asked to update diagram colors to dark mode.
+- **Final Result:** Added `%%{init: {'theme': 'dark'}}%%` directive and dark background containers (`rgb(30, 41, 59)`, `rgb(55, 35, 30)`, `rgb(20, 50, 35)`).
+- **Final Verdict:** Fixed.
