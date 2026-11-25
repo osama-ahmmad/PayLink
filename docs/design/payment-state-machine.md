@@ -31,8 +31,10 @@ flowchart TB
 
     NOTE1["<b>Strict Rule 2.5</b><br/>Unknown is NEVER refunded automatically.<br/>Funds stay held until the system is sure<br/>the biller did not receive the payment."]
     NOTE2["<b>Two-phase reservation 2.2</b><br/>Funds are held before calling the biller.<br/>Money is reserved, not spent yet."]
+    NOTE3["<b>Terminal Immutability (AMB-01)</b><br/>Completed is final. Support-approved<br/>refunds (FR-27) create a separate<br/>linked RefundTransaction."]
     NOTE1 -.- UNK
     NOTE2 -.- HELD
+    NOTE3 -.- DONE
 
     classDef run  fill:#444441,stroke:#888780,stroke-width:1.5px,color:#F1EFE8
     classDef ok   fill:#085041,stroke:#5DCAA5,stroke-width:1.5px,color:#E1F5EE
@@ -45,7 +47,7 @@ flowchart TB
     class UNK warn
     class DONE ok
     class REJ,REF bad
-    class NOTE1,NOTE2 note
+    class NOTE1,NOTE2,NOTE3 note
     class START,FINISH dot
     linkStyle default stroke:#8a8a85,stroke-width:1.5px
 ```

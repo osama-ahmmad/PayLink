@@ -63,6 +63,7 @@ subgraph PAYLINK["PayLink Platform (Backend Core)"]
   X4(["Submit &amp; Approve KYC<br/>(FR-02)"])
   X5(["Manual Block / Unblock<br/>Account (FR-21)"])
   X6(["Browse Biller Catalog<br/>(FR-07)"])
+  X7(["View Daily Operational<br/>Totals (FR-28)"])
 
   %% --- cross-cutting note (no edges, to keep the diagram readable) ---
   N1["<b>Note (FR-25, NFR-AUD-01)</b><br/>Every use case UC-01 to UC-12 implicitly<br/>writes an immutable Audit Log entry<br/>(who / when / why / before / after)"]
@@ -73,7 +74,7 @@ Billers["«actor»<br/><b>Biller Adapter</b><br/>(generic)"]
 Electro["«system»<br/><b>ElectroCo Adapter</b><br/>(REST Sync)"]
 Aqua["«system»<br/><b>AquaCo Adapter</b><br/>(SOAP/XML)"]
 TopUp["«system»<br/><b>TopUpNet Adapter</b><br/>(REST Async/Webhook)"]
-NetCo["«system»<br/><b>NetCo Adapter</b><br/>(Daily Batch CSV)"]
+NetCo["«system»<br/><b>NetCo Adapter</b><br/>(Daily Batch CSV – Optional)"]
 Card["«system»<br/><b>Mock Card Gateway</b>"]
 Notif["«system»<br/><b>Notification Gateways</b><br/>(SMS / Push / Email)"]
 
@@ -95,6 +96,7 @@ Support --- X5
 Admin --- UC10
 Admin --- UC11
 Admin --- X4
+Admin --- X7
 Sched --- UC04
 Sched --- UC05
 Sched --- UC07
@@ -147,7 +149,7 @@ classDef usecase fill:#ffffff,stroke:#000000,stroke-width:2.5px,color:#000000;
 classDef support fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000,stroke-dasharray:5 3;
 class Customer,Agent,Support,Admin,Sched,Billers,Electro,Aqua,TopUp,NetCo,Card,Notif actor;
 class UC01,UC02,UC03,UC04,UC05,UC06,UC07,UC08,UC09,UC10,UC11,UC12 usecase;
-class S1,S2,S3,S4,S5,S6,S8,P,X2,X3,X4,X5,X6 support;
+class S1,S2,S3,S4,S5,S6,S8,P,X2,X3,X4,X5,X6,X7 support;
 classDef note fill:#ffffff,stroke:#000000,stroke-width:1px,color:#000000,stroke-dasharray:2 2;
 class N1 note;
 style PAYLINK fill:none,stroke:#000000,stroke-width:2px,color:#000000;
