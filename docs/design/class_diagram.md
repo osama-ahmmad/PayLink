@@ -100,6 +100,7 @@ namespace Accounts_And_Ledger_Module {
     +releaseHold(payment: Payment) JournalTransaction
     +creditAgentCommission(agentWalletId: UUID, paymentId: UUID, commission: Decimal) JournalTransaction
     +postApprovedRefund(walletId: UUID, refund: RefundTransaction) JournalTransaction
+    +getDailyOperationalTotals(date: Date) Json
   }
 
   class AuditLog {
@@ -356,6 +357,7 @@ namespace Fees_Fraud_And_Notifications_Module {
     +checkSingleLimit(amount: Decimal) void
     +checkRolling24hLimit(account: UserAccount, amount: Decimal) void
     +evaluateVelocityWindow(account: UserAccount) void
+    +updateDynamicLimits(tier: VerificationTier, dailyLimit: Decimal, minSingle: Decimal, maxSingle: Decimal) void
   }
 
   class NotificationChannel {

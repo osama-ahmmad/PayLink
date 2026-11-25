@@ -3,13 +3,13 @@
 **Target Repository Path:** `docs/requirements.md`  
 **System Name:** PayLink – Bill Payment & Digital Wallet Platform
 
-**Team:**  
-| Name | ID | Breakdown |
-|------|----|-----------|
-| Osama | 2024 | intilize repository, Dockerfile and docker compose file,  GitHub Actions workflow  |
-| Mohamed | 2024 | Reuirements |
-| Shimaa |  | Use case, class, state |
-| Ahmed |  | sequence diagrams, ERD |
+**Team (Phase 1 Roles & Breakdown):**  
+| Name | Student ID | Phase 1 Lead Role | Breakdown |
+|------|------------|-------------------|-----------|
+| Osama | 20240075 | Quality & DevOps Lead | Initialize repository, Dockerfile and Docker Compose file, GitHub Actions CI workflow |
+| Mohamed | 20240516 | Requirements & Product Lead | Requirements engineering package, state machine diagram |
+| Shimaa | 20242187 | Architecture Lead | Use case diagram, domain class diagram, state diagram review |
+| Ahmed | 20240018 | Design & Data Contributor | Sequence diagrams, ER diagram |
 
 ---
 
@@ -54,10 +54,6 @@ PayLink operates strictly as a backend service. The boundary interfaces are defi
 * **Retail Agents:** Independent corner shop and kiosk merchants operating PayLink terminals, accepting cash over the counter to settle customer utility bills or top up customer wallets in exchange for commission.
 * **Support Employees:** Customer care agents reviewing transaction histories, investigating payment discrepancies, manually approving disputed refunds, and managing account fraud locks.
 * **System Administrators:** Operations personnel configuring fee structures, defining promotional zero-fee campaigns, managing biller metadata, and provisioning internal accounts.
-
-### 1.6 Delivery Context & Phased Evolution
-* **Phase 1 (Due 25 November 2026 – 30 Points):** Complete Requirements Specification (`docs/requirements.md`), Design Pack with UML/Mermaid diagrams (`docs/design/`), Containerized DevOps skeleton (Docker, Docker Compose, GitHub Actions CI workflow), and structured AI Prompt Log (`docs/prompt-log.md`).
-* **Phase 2 (Due 18 December 2026 – 70 Points):** Fully implemented backend in Node.js (NestJS) and PostgreSQL, complete TDD commit history, implementation of 5 Design Patterns, Architecture Decision Records (`docs/adr/`), evolution of Notifications and Reconciliation to an event-driven architecture, implementation of ElectroCo API v2 change request, local deployment pipeline, and final demonstration video.
 
 ---
 
@@ -139,7 +135,7 @@ Requirements are assigned unique IDs, prioritized according to the MoSCoW framew
 | **FR-12** | The system must place funds on hold in the customer's wallet prior to calling external biller adapters, and release the hold immediately if the biller rejects the payment. | **Must** | **Given** a valid payment request,<br>**When** funds are verified,<br>**Then** the full payment amount + fee moves to `held_balance`; if the biller returns failure, the hold is released back to `available_balance` and status transitions to `Refunded`. |
 | **FR-13** | The system must transition a payment to `Unknown` if the external biller does not respond within the 10-second timeout, and schedule automated retries at 1, 5, and 15 minutes. | **Must** | **Given** a payment sent to a live biller,<br>**When** no response is received after 10.0 seconds,<br>**Then** payment status becomes `Unknown`, funds remain held, and automated re-query tasks are scheduled at $T+1\text{m}$, $T+5\text{m}$, and $T+15\text{m}$. |
 | **FR-14** | The system must accept asynchronous completion callbacks from TopUpNet and ignore duplicate callbacks without corrupting transaction state. | **Must** | **Given** a payment in `SentToBiller` or `Unknown` for TopUpNet,<br>**When** a callback arrives with `success` or `failed`,<br>**Then** the payment updates to `Completed` or `Failed`; if a duplicate callback arrives subsequently, it is logged and ignored. |
-| **FR-15** | The system must integrate with at least four distinct billers exhibiting different technical protocols: ElectroCo (REST sync), AquaCo (SOAP/XML), TopUpNet (REST async), and NetCo (Daily batch CSV). | **Must** | **Given** the biller integration subsystem,<br>**When** payment or inquiry is executed,<br>**Then** the specific protocol adapter formats requests properly (JSON, SOAP XML, async webhooks, or batch CSV records) without leaking protocol details to the core payment engine. |
+| **FR-15** | The system must integrate with at least three distinct billers exhibiting different technical protocols—ElectroCo (REST sync), AquaCo (SOAP/XML), and TopUpNet (REST async)—with NetCo (Daily batch CSV) supported as an optional fourth biller (`ASM-03`). | **Must** | **Given** the biller integration subsystem,<br>**When** payment or inquiry is executed,<br>**Then** the specific protocol adapter formats requests properly (JSON, SOAP XML, async webhooks, or optional batch CSV records) without leaking protocol details to the core payment engine. |
 
 ### 4.4 Module 4: Fee & Commission Engine
 | ID | Requirement Description | Priority | Acceptance Criteria |
@@ -158,8 +154,8 @@ Requirements are assigned unique IDs, prioritized according to the MoSCoW framew
 ### 4.6 Module 6: Notifications, Audit, Reconciliation & Administration
 | ID | Requirement Description | Priority | Acceptance Criteria |
 | :--- | :--- | :--- | :--- |
-| **FR-22** | The system must dispatch multi-channel notifications (SMS and Push) to the customer upon payment completion or failure. | **Must** | **Given** a payment reaching `Completed` or `Failed` status,<br>**When** the terminal state is committed,<br>**Then** SMS and push notification events containing the reference, biller, amount, and timestamp are dispatched. |
-| **FR-23** | The system should retry failed outbound notifications up to 3 times before marking the notification record as `undelivered`. | **Should** | **Given** a transient failure from a notification provider,<br>**When** delivery fails,<br>**Then** the system retries up to 3 times; if still unsuccessful, the notification status is marked `undelivered` without failing the underlying payment. |
+| **FR-22** | The system must dispatch multi-channel notifications (SMS and Push, with Email supported by the notification module) to the customer upon payment completion or failure. | **Must** | **Given** a payment reaching `Completed` or `Failed` status,<br>**When** the terminal state is committed,<br>**Then** SMS and push notification events (and email where applicable) containing the reference, biller, amount, and timestamp are dispatched. |
+| **FR-23** | The system should retry failed outbound notifications (SMS, Push, or Email) up to 3 times before marking the notification record as `undelivered`. | **Should** | **Given** a transient failure from a notification provider,<br>**When** delivery fails,<br>**Then** the system retries up to 3 times; if still unsuccessful, the notification status is marked `undelivered` without failing the underlying payment. |
 | **FR-24** | The system should allow an administrator to modify fee percentages, fixed fees, and daily tier limits dynamically via configuration without redeploying code. | **Should** | **Given** an authenticated administrator,<br>**When** updating fee or limit parameters via the admin API,<br>**Then** the new values take effect immediately for subsequent calculations without requiring service restart. |
 | **FR-25** | The system must write an immutable audit log entry for every money movement and every administrative action, specifying who, when, and why. | **Must** | **Given** any financial transaction or administrative state change,<br>**When** executed,<br>**Then** an audit record is stored with actor ID, IP/origin, timestamp, action type, previous state, new state, and rationale. |
 | **FR-26** | The system should ingest daily biller settlement files, execute reconciliation against PayLink payment records, and produce an exception discrepancy report. | **Should** | **Given** an uploaded daily settlement file from a biller,<br>**When** the reconciliation job runs,<br>**Then** the system matches every record, flags discrepancies (e.g., biller settled but PayLink marked `Failed`), and compiles an exceptions report for support review. |
@@ -183,11 +179,20 @@ The following non-functional requirements represent the binding architectural qu
 | **NFR-SEC-01** | **Security & Access** | Authentication and authorization must enforce role-based access control (RBAC) across all exposed REST endpoints. | **100% of endpoints protected;** unauthorized role access attempts must return HTTP 401/403 with zero leaked stack traces. | Automated API security test suite asserting permission barriers for Customer, Agent, Support, and Admin roles. |
 | **NFR-NUM-01** | **Precision** | Financial calculations must never suffer from IEEE 754 floating-point rounding errors. | **Zero floating-point rounding discrepancies;** all monetary values stored and calculated using exact fixed-point decimals (`decimal/numeric` in PostgreSQL). | Automated property-based tests verifying micro-piaster financial conservation across 100,000 synthetic transactions. |
 
+### 5.1 Technical Requirements Baseline (Brief Section 3.4)
+The following technical constraints are declared in Phase 1 and remain fixed through Phase 2:
+* **Language & Framework:** Node.js with NestJS and TypeScript (`ASM-01`).
+* **Database:** PostgreSQL 15+ relational database with **at least 10 tables** and versioned schema migrations stored in the repository (`ASM-02`).
+* **API Contract:** **At least 20 REST endpoints** documented with OpenAPI (Swagger), plus at least one asynchronous flow (in-process events/queue in initial build, evolving to a message broker in Phase 2).
+* **Design Patterns:** **At least 5 distinct design patterns** applied for concrete architectural needs: Adapter & Factory (biller protocols), Strategy (fee calculation), State (payment lifecycle), Chain of Responsibility (fraud checks), and Observer / Command (notifications & retries).
+* **Architecture Style:** Layered / Hexagonal Modular Monolith in Phase 1 (minimum 6 modules), evolving **Notifications** and **Reconciliation** to an event-driven / service-based style in Phase 2 with documented ADRs in `docs/adr/`.
+* **Containerization & CI/CD:** Dedicated `Dockerfile` per runnable component, unified `docker-compose.yml` launching the application, PostgreSQL, and mock billers, and a GitHub Actions workflow that builds, lints, tests, reports coverage, builds images, and deploys locally.
+
 ---
 
 ## 6. User Stories
 
-The following 28 user stories encompass the system's operational capabilities across all primary actors, complete with MoSCoW priorities, related Functional Requirements, and strict `Given / When / Then` acceptance criteria.
+The following 32 user stories encompass the system's operational capabilities across all primary actors, complete with MoSCoW priorities, related Functional Requirements, and strict `Given / When / Then` acceptance criteria.
 
 | ID | User Story (`As a... I want... So that...`) | Related FR IDs | Priority | Acceptance Criteria (`Given / When / Then`) |
 | :--- | :--- | :--- | :--- | :--- |
@@ -203,14 +208,14 @@ The following 28 user stories encompass the system's operational capabilities ac
 | **US-10** | **As a customer**, I want to browse the catalog of utility billers, so that I know which utilities are supported and what account identifiers to supply. | FR-07 | **Must** | **Given** an active biller catalog,<br>**When** I query available services,<br>**Then** I receive a list of billers along with required input field schemas (e.g., meter number). |
 | **US-11** | **As a customer**, I want to query my outstanding electricity bill from ElectroCo by entering my meter number, so that I can verify the amount due before paying. | FR-08 | **Must** | **Given** a valid ElectroCo meter number,<br>**When** I execute an inquiry,<br>**Then** the system queries ElectroCo and displays 350.00 EGP due, 2.50 EGP service fee, and 352.50 EGP total. |
 | **US-12** | **As a customer**, I want to query my water bill from AquaCo, so that I can see the bill amount retrieved from their SOAP interface. | FR-08, FR-15 | **Must** | **Given** a valid AquaCo customer reference,<br>**When** I execute an inquiry,<br>**Then** the system contacts AquaCo's SOAP service and displays the bill amount and fee. |
-| **US-13** | **As a customer**, I want to pay my utility bill from my wallet available balance, so that my utility account is settled instantly. | FR-09, FR-11 | **Must** | **Given** sufficient available balance and an active inquiry,<br>**When** I confirm the payment,<br>**Then** funds are held, biller is invoked, transaction completes, and receipt is issued. |
+| **US-13** | **As a customer**, I want to pay my utility bill from my wallet available balance without risking a negative balance under concurrent requests, so that my utility account is settled safely and instantly. | FR-09, FR-11 | **Must** | **Given** sufficient available balance and an active inquiry,<br>**When** I confirm the payment (even if two concurrent requests arrive with balance sufficient for only one),<br>**Then** one payment holds funds, invokes the biller, completes, and issues a receipt, while any competing underfunded request is `Rejected` and the balance never goes negative. |
 | **US-14** | **As a client application developer**, I want to supply an `Idempotency-Key` header with payment requests, so that network retries never double-charge the user. | FR-10 | **Must** | **Given** a previously completed payment with idempotency key `X`,<br>**When** an identical request with key `X` is re-sent,<br>**Then** the system returns the original HTTP response without re-processing. |
 | **US-15** | **As a customer**, I want my funds to be held temporarily before calling the biller, so that my money is not deducted if the biller call cannot be initiated. | FR-11, FR-12 | **Must** | **Given** a payment in `Initiated` status,<br>**When** fraud checks pass,<br>**Then** funds move from `available_balance` to `held_balance` before dispatching to the biller. |
 | **US-16** | **As a customer**, I want my held funds released immediately if a biller rejects my payment, so that my balance is not locked by external errors. | FR-11, FR-12 | **Must** | **Given** a payment in `SentToBiller` where AquaCo rejects the request,<br>**When** the refusal is processed,<br>**Then** payment transitions to `Failed` then `Refunded`, and held funds return to available balance. |
 | **US-17** | **As a customer**, I want clear visibility when a biller times out, so that I know my payment is in processing rather than failed or lost. | FR-13 | **Must** | **Given** a payment to ElectroCo taking >10 seconds,<br>**When** timeout elapses,<br>**Then** payment state becomes `Unknown`, funds remain held, and I receive a status indicating pending processing. |
 | **US-18** | **As the payment engine**, I want to re-query payments in `Unknown` status at 1, 5, and 15 minutes, so that transient network failures resolve automatically. | FR-13 | **Must** | **Given** a payment in `Unknown` state,<br>**When** background retry intervals occur,<br>**Then** status query requests are sent to the biller; if confirmed paid, payment moves to `Completed`. |
-| **US-19** | **As a mobile customer**, I want to purchase a TopUpNet mobile recharge, so that my phone balance updates via asynchronous webhook settlement. | FR-14, FR-15 | **Must** | **Given** a mobile top-up payment,<br>**When** TopUpNet returns `accepted`,<br>**Then** payment enters `SentToBiller` and finalizes only when TopUpNet posts to our callback URL. |
-| **US-20** | **As a customer**, I want to pay my NetCo internet bill, so that my payment is included in the daily batch settlement file. | FR-15 | **Must** | **Given** a NetCo internet payment,<br>**When** submitted,<br>**Then** funds are held, payment is queued for daily batch export, and completed upon morning result ingestion. |
+| **US-19** | **As a mobile customer**, I want to purchase a TopUpNet mobile recharge, so that my phone balance updates via asynchronous webhook settlement without duplicate processing. | FR-14, FR-15 | **Must** | **Given** a mobile top-up payment where TopUpNet returns `accepted`,<br>**When** TopUpNet posts a `success` or `failed` callback to our callback URL (including if the same callback is delivered twice),<br>**Then** the payment transitions from `SentToBiller` to `Completed` or `Failed` exactly once, and any duplicate callback is logged and ignored. |
+| **US-20** | **As a customer**, I want to pay my NetCo internet bill, so that my payment is included in the daily batch settlement file. | FR-15 | **Should** | **Given** a NetCo internet payment,<br>**When** submitted,<br>**Then** funds are held, payment is queued for daily batch export, and completed upon morning result ingestion. |
 | **US-21** | **As a retail agent**, I want to pay a customer's bill using my agent wallet after receiving physical cash, so that I can earn my 40% commission. | FR-17 | **Should** | **Given** an agent terminal and walk-in cash customer,<br>**When** the agent executes payment from their agent wallet,<br>**Then** bill is settled, agent balance debited, and 40% fee commission is credited to agent wallet. |
 | **US-22** | **As a customer**, I want to pay a utility bill at an agent terminal using my own PayLink wallet with OTP confirmation, so that I don't need cash. | FR-17 | **Should** | **Given** a customer at an agent shop,<br>**When** agent initiates payment and customer enters OTP,<br>**Then** funds debit from customer wallet and agent terminal receives commission credit. |
 | **US-23** | **As a customer**, I want to be blocked from exceeding my daily payment limit, so that unauthorized excessive spending is prevented. | FR-18 | **Must** | **Given** a `basic` customer who has paid 4,800 EGP in the last 24h,<br>**When** attempting a new 300 EGP payment,<br>**Then** transaction is `Rejected` because 5,100 EGP exceeds the 5,000 EGP daily threshold. |
@@ -219,6 +224,10 @@ The following 28 user stories encompass the system's operational capabilities ac
 | **US-26** | **As a customer**, I want to receive an SMS and push notification when my payment completes or fails, so that I have instant proof of payment. | FR-22, FR-23 | **Must** | **Given** a payment reaching `Completed` or `Failed`,<br>**When** terminal state is saved,<br>**Then** SMS and push notifications are dispatched, with up to 3 automatic retries if gateways fail. |
 | **US-27** | **As a support employee**, I want to review daily settlement reconciliation discrepancy reports, so that I can investigate mismatched payments. | FR-26 | **Should** | **Given** a nightly biller settlement file showing a payment PayLink marked `Failed`,<br>**When** reconciliation runs,<br>**Then** the discrepancy is highlighted in the report for support intervention. |
 | **US-28** | **As a customer**, I want to request a refund for a completed payment made in error, so that support can review and credit the bill amount back to my wallet. | FR-27 | **Could** | **Given** an existing `Completed` payment,<br>**When** customer requests a refund and support approves it,<br>**Then** a separate refund transaction credits the bill amount to customer wallet (fee retained). |
+| **US-29** | **As a support employee**, I want to manually block or unblock a customer or agent account with a documented reason, so that suspected fraud can be halted and legitimate accounts restored. | FR-21, FR-25 | **Should** | **Given** an authenticated support employee and a target account,<br>**When** I invoke the block or unblock endpoint with a justification note,<br>**Then** the account status updates immediately, subsequent payments are rejected while blocked, and an immutable audit log entry is recorded. |
+| **US-30** | **As an administrator**, I want to update fee formulas and daily tier limits dynamically through configuration, so that business rule changes take effect without redeploying code. | FR-24, FR-25 | **Should** | **Given** an authenticated administrator,<br>**When** I update a service fee or daily tier limit via the admin configuration endpoint,<br>**Then** the new values apply immediately to subsequent inquiries and payments without restarting the service, and an audit entry is written. |
+| **US-31** | **As an administrator**, I want to configure a promotional zero-fee period with start and end dates for a chosen biller, so that PayLink can run targeted marketing campaigns. | FR-16, FR-24 | **Must** | **Given** an active biller and a configured promotional window (`start_date` to `end_date`),<br>**When** a customer initiates an inquiry or payment for that biller within the window,<br>**Then** the calculated service fee is overridden to 0.00 EGP (and agent commission is 0.00 EGP). |
+| **US-32** | **As an administrator**, I want to view daily operational totals for payments, fees earned, commissions paid, and failures per biller, so that I can monitor financial performance and biller health. | FR-28 | **Could** | **Given** an authenticated administrator and a target operational date,<br>**When** I request the daily summary endpoint,<br>**Then** the system returns accurate aggregated totals derived from ledger entries and payment records grouped by biller. |
 
 ---
 
@@ -557,7 +566,7 @@ Every business rule is uniquely identified, categorized, and linked to its gover
 | **BR-BIL-02** | **Unknown State Retry Schedule:** Payments in `Unknown` state must be re-queried by automated background retry workers up to 3 times, scheduled at **1 minute, 5 minutes, and 15 minutes** post-timeout, before pausing to await nightly settlement reconciliation. | Biller Integration | FR-13 |
 | **BR-BIL-03** | **AquaCo Amount Validation Rule:** AquaCo strictly rejects any payment where the submitted payment amount exceeds the outstanding balance returned by bill inquiry. | Biller Integration | FR-08, FR-15 |
 | **BR-BIL-04** | **TopUpNet Webhook Deduplication:** Asynchronous completion webhooks from TopUpNet must be processed idempotently. A duplicate callback reporting success or failure must be logged and ignored without re-triggering ledger movements. | Biller Integration | FR-14 |
-| **BR-NOT-01** | **Notification Retry Policy:** Outbound customer notifications (SMS or Email) that fail due to external gateway errors must be retried up to **3 times** with exponential backoff before being marked as `undelivered`. Notification failures must never roll back or fail a financial payment. | Operational Rule | FR-22, FR-23 |
+| **BR-NOT-01** | **Notification Retry Policy:** Outbound customer notifications (SMS, Push, or Email) that fail due to external gateway errors must be retried up to **3 times** with exponential backoff before being marked as `undelivered`. Notification failures must never roll back or fail a financial payment. | Operational Rule | FR-22, FR-23 |
 | **BR-REF-01** | **Completed Bill Refund Policy:** When support approves a refund for an already `Completed` bill payment, the customer receives a refund of the **Bill Amount only**. The service fee is non-refundable, and agent commissions are not clawed back. PayLink must notify the external biller to cancel the bill. | Dispute & Refund | FR-27 |
 
 ---
@@ -571,9 +580,9 @@ Every business rule is uniquely identified, categorized, and linked to its gover
 | **ASM-02** | **Relational Database Choice:** PostgreSQL (version 15+) is adopted as the sole persistent data store, using TypeORM or Prisma with explicit migration files. | Selected by engineering team to satisfy the requirement for at least 10 relational tables, ACID transactions, and decimal precision. | Requires PostgreSQL container in Docker Compose; enforces row-level locking (`SELECT ... FOR UPDATE`) for concurrency. | **Confirmed** (Team Decision) |
 | **ASM-03** | **NetCo Batch Integration Scope:** NetCo batch processing is included in active scope as a simulated daily CSV export/import workflow rather than excluded. | Formally elected by team to deliver maximum architectural completeness across all 4 specified billers. | Requires implementation of daily CSV batch generator, file parser, and scheduled cron worker in NestJS. | **Confirmed** (Team Decision) |
 | **ASM-04** | **Simulated Card Top-Up Mechanics:** Simulated card top-ups validate standard 16-digit Luhn formatting; test card `4111-1111-1111-1111` succeeds deterministically, while `4000-0000-0000-0002` simulates card failure. | Standardized mock interface required to test wallet liquidity without real financial gateway credentials. | Allows automated integration testing of wallet top-up and ledger crediting without external internet access. | **Proposed Baseline** |
-| **ASM-05** | **Agent Cash Top-Up Liquidity:** When an agent performs a cash top-up for a customer, the system transfers funds from the Agent's wallet to the Customer's wallet, keeping total system money conserved. | Aligns with commercial retail agent network practices (e.g., Fawry) and preserves closed-loop double-entry accounting. | Agents must maintain positive wallet balances; agent terminal displays liquidity warnings when funds run low. | **Confirmed** (Clarification Q5) |
-| **ASM-06** | **Manual KYC Verification Workflow:** Customer upgrade from `basic` to `verified` requires uploading document metadata, which is reviewed and approved via an administrative/support REST endpoint. | Team decision to implement structured manual verification rather than integrating third-party automated identity APIs. | Establishes `KYC_PENDING` account status and requires support verification endpoint and audit logging. | **Confirmed** (Clarification Q3) |
-| **ASM-07** | **Authentication Mechanism:** Authentication across all endpoints is governed by JWT (JSON Web Tokens) with cryptographic signing, conveying user ID and RBAC roles (`CUSTOMER`, `AGENT`, `SUPPORT`, `ADMIN`). | Standard software engineering best practice required to satisfy administrative and customer endpoint isolation. | Requires NestJS AuthModule, Passport JWT strategy, and Guard decorators across all controller routes. | **Confirmed** (Clarification Q10) |
+| **ASM-05** | **Agent Cash Top-Up Liquidity:** When an agent performs a cash top-up for a customer, the system transfers funds from the Agent's wallet to the Customer's wallet, keeping total system money conserved. | Aligns with commercial retail agent network practices (e.g., Fawry) and preserves closed-loop double-entry accounting. | Agents must maintain positive wallet balances; agent terminal displays liquidity warnings when funds run low. | **Confirmed** (`AMB-04`) |
+| **ASM-06** | **Manual KYC Verification Workflow:** Customer upgrade from `basic` to `verified` requires uploading document metadata, which is reviewed and approved via an administrative/support REST endpoint. | Team decision to implement structured manual verification rather than integrating third-party automated identity APIs. | Establishes `KYC_PENDING` account status and requires support verification endpoint and audit logging. | **Confirmed** (`AMB-05`) |
+| **ASM-07** | **Authentication Mechanism:** Authentication across all endpoints is governed by JWT (JSON Web Tokens) with cryptographic signing, conveying user ID and RBAC roles (`CUSTOMER`, `AGENT`, `SUPPORT`, `ADMIN`). | Standard software engineering best practice required to satisfy administrative and customer endpoint isolation. | Requires NestJS AuthModule, Passport JWT strategy, and Guard decorators across all controller routes. | **Confirmed** (`AMB-06`) |
 | **ASM-08** | **Timezone Standardization:** All timestamps across the database, audit logs, ledger entries, and daily rolling limit windows are calculated and stored in **Coordinated Universal Time (UTC)**. | Prevents daylight saving or local server timezone discrepancies in financial ledger calculations. | UI and client responses format timestamps to Egypt Local Time (UTC+2); backend logic executes strictly in UTC. | **Proposed Baseline** |
 
 ### 9.2 System & Environmental Dependencies
@@ -630,31 +639,47 @@ The Requirements Traceability Matrix (RTM) links every Functional and Non-Functi
 | **FR-13** | US-17, US-18 | UC-05 | Automated Hard Case 2 Test (12-second timeout & retry) |
 | **FR-14** | US-19 | UC-05 | Automated Hard Case 6 Test (Duplicate async callbacks) |
 | **FR-15** | US-11, US-12, US-19, US-20 | UC-01, UC-05, UC-07 | Adapter Integration Tests (REST, SOAP, Async, Batch) |
-| **FR-16** | US-11, US-13 | UC-01, UC-11 | Strategy Pattern Unit Tests (Fee formula verification) |
+| **FR-16** | US-11, US-13, US-31 | UC-01, UC-11 | Strategy Pattern Unit Tests (Fee formula & promotion verification) |
 | **FR-17** | US-21, US-22 | UC-02 | Integration Test (Agent cash/assisted payment & 40% split) |
 | **FR-18** | US-23 | UC-01, UC-09 | Boundary Value Tests (5 EGP, 10,000 EGP, 24h rolling total) |
 | **FR-19** | US-24 | UC-09 | Automated Velocity Stress Test (6 requests in 60s) |
 | **FR-20** | US-25 | UC-06, UC-12 | Integration Test (Payment search by reference & history) |
-| **FR-21** | US-25 | UC-09 | Integration Test (Admin/Support account lock/unlock) |
+| **FR-21** | US-29 | UC-09 | Integration Test (Admin/Support account lock/unlock) |
 | **FR-22** | US-26 | UC-01, UC-04, UC-05 | Observer Pattern Unit Tests (Notification dispatch) |
 | **FR-23** | US-26 | UC-01 | Automated Hard Case 5 Test (SMS gateway retry & undelivered) |
-| **FR-24** | US-08, US-11 | UC-11 | Integration Test (Dynamic fee configuration update) |
-| **FR-25** | US-25 | UC-01, UC-06, UC-12 | Audit Log Integrity Test (Assert 100% money events logged) |
+| **FR-24** | US-30, US-31 | UC-11 | Integration Test (Dynamic fee, limit & promotion configuration update) |
+| **FR-25** | US-25, US-29, US-30 | UC-01, UC-06, UC-12 | Audit Log Integrity Test (Assert 100% money & admin events logged) |
 | **FR-26** | US-27 | UC-07 | Automated Hard Case 7 Test (Reconciliation discrepancy) |
 | **FR-27** | US-28 | UC-06 | Integration Test (Support refund approval & bill amount credit) |
-| **FR-28** | US-08 | UC-11 | Integration Test (Admin daily financial rollups) |
+| **FR-28** | US-32 | UC-11 | Integration Test (Admin daily financial rollups) |
 | **NFR-CORR-01** | US-13, US-14 | UC-01 | Concurrency Integration Test (Zero double charge / negative balance) |
 | **NFR-PERF-01** | US-13 | UC-01 | Load Benchmark Test (100 payments/sec sustained 1 min) |
 | **NFR-RESI-01** | US-11, US-12 | UC-01 | Chaos Outage Test (AquaCo down, ElectroCo operational) |
 | **NFR-MOD-01** | US-08 | UC-10 | Git Diff Static Analysis (ElectroCo v2 change verification) |
-| **NFR-AUD-01** | US-25 | UC-12 | Automated Audit Assertions (100% money events matched) |
+| **NFR-AUD-01** | US-25, US-29 | UC-12 | Automated Audit Assertions (100% money & admin events matched) |
 | **NFR-TEST-01** | All Stories | All Cases | Automated CI Pipeline Jest Coverage ($\ge 70\%$ domain logic) |
+| **NFR-SEC-01** | US-01, US-08, US-25, US-29 | UC-08, UC-10, UC-12 | Automated API Security / RBAC Guard Test Suite |
+| **NFR-NUM-01** | US-04, US-13, US-31 | UC-01, UC-03 | Property-Based Decimal Precision & Conservation Tests |
 
 ---
 
-## 12. Open Questions and Technical Gaps
+## 12. Ambiguities Resolved, AI Questions & Open Technical Gaps
 
-While all critical architectural decisions were resolved during Step 1, the following secondary implementation details remain logged for team refinement during Phase 2 sprint planning:
+### 12.1 Resolved Ambiguities, AI Clarification Questions & Team Decisions
+During Phase 1 requirements analysis with our AI assistant, the following ambiguities in the Student Brief were identified and explicitly resolved by the team:
+
+| ID | Ambiguity / Question Raised | Team Decision | Rationale & Impact | Related Items |
+| :--- | :--- | :--- | :--- | :--- |
+| **AMB-01** | **Completed Payment Refund vs. Terminal State:** Brief Section 2.5 states `Completed` is a final state, while `FR-27` allows a customer to request (and support to approve) a refund of a completed payment. Should `Completed` transition to `Refunded`? | Keep the original payment permanently in `Completed` and create a separate linked `RefundTransaction` crediting the **bill amount only** (service fee retained; agent commission not clawed back). | Preserves strict state-machine immutability (`BR-PAY-05`) and clean double-entry auditability (`UC-06`, `BR-REF-01`). | FR-11, FR-27, UC-06 |
+| **AMB-02** | **Optional NetCo Batch Biller:** Brief `FR-15` marks NetCo daily batch CSV as optional and Phase 2 requires at least 3 mock billers. Should NetCo be included? | Include NetCo in the design and scope as a **`Should`** priority (`US-20`, `ASM-03`), while keeping ElectroCo, AquaCo, and TopUpNet as mandatory **`Must`** billers (`FR-15`). | Demonstrates full 4-protocol extensibility without risking Phase 2 core delivery if schedule tightens. | FR-15, US-20, ASM-03 |
+| **AMB-03** | **Wallet Top-Up Limits:** Brief Section 2.6 specifies `5 EGP – 10,000 EGP` for single payments, but does not specify bounds for wallet top-ups (`FR-04`). | Apply the same `5.00 EGP – 10,000.00 EGP` per-transaction bounds to simulated card and agent cash top-ups. | Provides consistent anti-fraud boundaries and clear validation rules for automated testing (`US-06`, `UC-03`). | FR-04, US-06, UC-03 |
+| **AMB-04** | **Agent Cash Top-Up Accounting:** When an agent accepts cash and tops up a customer's wallet (`FR-04`), does the system mint new money or debit the agent's wallet? | Transfer funds via double-entry ledger from the **Agent Wallet** to the **Customer Wallet** (`ASM-05`). | Mirrors real Egyptian agent networks (e.g., Fawry) and guarantees closed-loop financial conservation (`BR-FIN-02`). | FR-04, FR-05, ASM-05 |
+| **AMB-05** | **KYC Verification Upgrade Flow:** Brief `FR-02` allows upgrading a customer from `basic` to `verified`, but does not define whether verification is automated or manual. | Implement a manual document-metadata submission (`pending_review`) approved by Support/Admin via a protected REST endpoint (`ASM-06`). | Avoids external third-party KYC dependencies while providing a testable, auditable workflow (`US-02`, `US-03`). | FR-02, US-02, US-03, ASM-06 |
+| **AMB-06** | **Authentication & Role Enforcement:** The Brief defines 4 human roles (Customer, Agent, Support, Admin) without mandating a specific auth mechanism. | Use signed JWT tokens carrying user ID and RBAC role (`CUSTOMER`, `AGENT`, `SUPPORT`, `ADMIN`) enforced via NestJS Guards (`ASM-07`, `NFR-SEC-01`). | Industry-standard stateless protection for all 20+ REST endpoints. | NFR-SEC-01, ASM-07 |
+| **AMB-07** | **Technology Stack & Database Selection:** Brief Section 3.4 requires declaring a fixed framework and relational database in Phase 1. | Standardize on **Node.js (NestJS + TypeScript)** and **PostgreSQL 15+** with TypeORM/Prisma migrations (`ASM-01`, `ASM-02`). | Strong TypeScript typing, native NestJS modularity for the modular monolith, and PostgreSQL `NUMERIC` + `SELECT FOR UPDATE` for ledger correctness. | ASM-01, ASM-02, Section 5.1 |
+
+### 12.2 Remaining Open Questions (Phase 2 Sprint Refinement)
+While all critical Phase 1 architectural and requirements ambiguities above are resolved, the following secondary implementation details remain logged for Phase 2 sprint planning:
 
 | ID | Open Question | Why It Matters | Related Requirement | Priority | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -683,15 +708,23 @@ The following risk register distinguishes between documented project risks and p
 
 ### 14.1 Production Metrics & Inventory
 The PayLink Requirements Engineering Package has been fully authored and validated against the Student Brief and all team baseline decisions. The inventory of specified artifacts comprises:
-* **Functional Requirements (FR):** **28** fully specified requirements (FR-01 through FR-28) with comprehensive MoSCoW priorities and Given/When/Then acceptance criteria.
-* **Non-Functional Requirements (NFR):** **8** measurable architectural quality requirements covering Correctness, Performance, Resilience, Modifiability, Auditability, Testability, Security, and Numerical Precision.
-* **User Stories (US):** **28** fully articulated user stories spanning Customer, Agent, Support, Administrator, and System roles, each with testable Given/When/Then acceptance criteria.
+* **Functional Requirements (FR):** **28** fully specified requirements (`FR-01` through `FR-28`) with comprehensive MoSCoW priorities and Given/When/Then acceptance criteria.
+* **Non-Functional Requirements (NFR):** **8** measurable architectural quality requirements covering Correctness, Performance, Resilience, Modifiability, Auditability, Testability, Security, and Numerical Precision, plus the consolidated Section 3.4 Technical Requirements Baseline.
+* **User Stories (US):** **32** fully articulated user stories (`US-01` through `US-32`) spanning Customer, Agent, Support, Administrator, and System roles, each with testable Given/When/Then acceptance criteria and full RTM coverage.
 * **Use Cases (UC):** **12** identified use cases in the inventory, featuring **7 exhaustive 12-point detailed use case specifications** covering all critical, high-risk, and asynchronous workflows.
 * **Business Rules (BR):** **20** structured rules spanning Financial, Ledger, Payment, Fee, Commission, Fraud, Biller, Notification, and Refund domains.
+* **Ambiguities & Decisions (AMB):** **7** resolved ambiguities and AI clarification decisions (`AMB-01` through `AMB-07`).
 * **Assumptions (ASM):** **8** explicitly labeled baseline assumptions formalizing framework, database, KYC, top-up, and authentication choices.
 * **System Dependencies (DEP):** **4** environmental and infrastructure dependencies (Docker Compose, GitHub Actions, Mock Billers, Mock Notification Gateways).
-* **Open Questions (OQ):** **3** low-priority operational refinements documented for Phase 2 sprint planning.
+* **Open Questions (OQ):** **3** secondary implementation refinements documented for Phase 2 sprint planning.
 * **Project Risks (RISK):** **6** documented and analytical risks paired with concrete architectural mitigations.
 
-### 14.2 Mandatory Team Sign-off Declaration
-This Requirements Package is a draft based on the available project source material. It requires review and approval by all four team members before being treated as the official PayLink Requirements Baseline.
+### 14.2 Phase 1 Team Sign-Off
+This Requirements Package has been reviewed against the PayLink Student Brief and approved by the team as the official **Phase 1 Requirements Baseline (`PAYLINK-REQ-SPEC-V1.0`)**:
+
+| Team Member | Phase 1 Role | Approval Status |
+| :--- | :--- | :--- |
+| Osama | Quality & DevOps Lead | Approved |
+| Mohamed | Requirements & Product Lead | Approved |
+| Shimaa | Architecture Lead | Approved |
+| Ahmed | Design & Data Contributor | Approved |
