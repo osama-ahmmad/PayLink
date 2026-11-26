@@ -1,6 +1,5 @@
 # PayLink – Complete Requirements Engineering Package
 **Document Identifier:** `PAYLINK-REQ-SPEC-V1.0`  
-**Target Repository Path:** `docs/requirements.md`  
 **System Name:** PayLink – Bill Payment & Digital Wallet Platform
 
 **Team (Phase 1 Roles & Breakdown):**  
