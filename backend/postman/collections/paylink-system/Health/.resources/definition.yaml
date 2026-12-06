@@ -1,0 +1,3 @@
+$kind: collection
+description: Implemented database connectivity check owned by HealthModule (backend/src/health/health.controller.ts).
+order: 2000

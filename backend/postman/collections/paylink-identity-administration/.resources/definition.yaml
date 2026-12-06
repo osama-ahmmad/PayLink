@@ -1,0 +1,9 @@
+$kind: collection
+name: PayLink — Group 1 Identity & Administration (Shimaa)
+description: "Organizational Postman Native Git collection for Group 1 — Identity & Administration (Owner: Shimaa; modules: auth, users, kyc, and administrative Limits & Configurations). No endpoints are implemented yet; add requests inside each module folder as controllers are implemented."
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+variables:
+  baseUrl: http://localhost:3000

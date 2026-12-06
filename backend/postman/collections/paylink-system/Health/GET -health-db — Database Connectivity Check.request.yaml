@@ -1,0 +1,34 @@
+$kind: http-request
+name: GET /health/db — Database Connectivity Check
+description: |-
+  Owning module: HealthModule (HealthController.checkDatabase -> HealthService.checkDatabase -> PrismaService.checkHealth).
+  Authentication: Public.
+  Expected success: HTTP 200 { "status": "ok", "database": "up" }.
+  Expected failure when DB is down: HTTP 503 { "status": "error", "database": "down" }.
+url: "{{baseUrl}}/health/db"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK when PostgreSQL is reachable', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Content-Type is application/json', function () {
+          const contentType = pm.response.headers.get('Content-Type') || '';
+          pm.expect(contentType).to.include('application/json');
+      });
+
+      pm.test('Response body confirms database is up', function () {
+          const body = pm.response.json();
+          pm.expect(body).to.eql({ status: 'ok', database: 'up' });
+      });
+
+      pm.test('Response never exposes database credentials or connection strings', function () {
+          const raw = pm.response.text();
+          pm.expect(raw).to.not.include('postgresql://');
+          pm.expect(raw).to.not.include('postgres://');
+      });
+    language: text/javascript
+examples: ./.resources/GET -health-db — Database Connectivity Check.resources/examples
+order: 1000

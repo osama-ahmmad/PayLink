@@ -1,0 +1,4 @@
+$kind: collection
+id: 0dc59d58d93bea3256c53975
+name: Payments
+description: "Group 4 (Osama) — Payment initiation, status & webhook callback endpoints (pending implementation; requests will be added during Payments sprint)."

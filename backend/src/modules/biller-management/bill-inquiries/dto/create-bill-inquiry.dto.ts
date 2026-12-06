@@ -1,0 +1,30 @@
+import {
+  IsObject,
+  IsOptional,
+  IsString,
+  Length,
+  Matches,
+} from 'class-validator';
+import { POSITIVE_BIGINT_STRING_PATTERN } from '../../../../common/types/shared-contracts.interface.js';
+
+/**
+ * Validated input DTO for executing a utility bill inquiry (FR-08, US-11, US-12, APR-07).
+ *
+ * Approved rule (APR-07): billerId is mandatory on every BillInquiry.
+ * JSON payloads pass BigInt IDs as positive integer strings to avoid IEEE 754 precision loss.
+ */
+export class CreateBillInquiryDto {
+  @IsString()
+  @Matches(POSITIVE_BIGINT_STRING_PATTERN, {
+    message: 'billerId must be a positive integer string',
+  })
+  billerId!: string;
+
+  @IsString()
+  @Length(1, 128)
+  billReference!: string;
+
+  @IsOptional()
+  @IsObject()
+  parameters?: Record<string, unknown>;
+}

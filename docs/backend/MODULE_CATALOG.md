@@ -1,0 +1,120 @@
+# PayLink — Backend Module Catalog & Team Ownership Matrix
+
+**Document date:** 2026-12-06  
+**Sources:** `docs/requirements.md` (`FR-01`–`FR-28`, `UC-01`–`UC-12`), `docs/design/paylink-erd.md`, `docs/design/class_diagram.md`, `backend/src/`.
+
+> [!NOTE]
+> **Prisma Model Responsibility Rule:** Listed Prisma models represent each module's **primary domain responsibilities**, not exclusive database ownership. Cross-module relationships are preserved in PostgreSQL and accessed across module boundaries through exported NestJS services or explicitly defined interfaces.
+
+---
+
+## 1. Shared Infrastructure & Active HTTP Modules
+
+| Module | Directory | Primary Models | Active HTTP Endpoints | Service Contracts | Dependencies | Auth / Roles | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **App** | `backend/src/` | — | `GET /` | `AppService.getHello()` | All registered modules | Public | **Implemented** |
+| **Config** | `backend/src/config/` | — | — | `validateEnv` (`ConfigModule`) | None | Internal | **Implemented** |
+| **Prisma** | `backend/src/prisma/` | All 25 Prisma models (client boundary) | — | `PrismaService` (`$connect`, `$disconnect`, `checkHealth`) | `ConfigModule` | Internal | **Implemented** |
+| **Health** | `backend/src/health/` | — | `GET /health/db` | `HealthService.checkDatabase()` | `PrismaModule` | Public | **Implemented** |
+| **Common** | `backend/src/common/` | — | — | `RolesGuard`, `ParseBigIntPipe`, `SafeHttpExceptionFilter`, `@Roles`, `@CurrentUser`, 12 domain enums | `generated/prisma` | Shared | **Implemented** |
+
+---
+
+## 2. Team Ownership Groups (16 Bounded Domain Modules)
+
+### Group 1 — Identity & Administration (`backend/src/modules/identity-administration/`)
+- **Owner:** **Shimaa**
+- **Responsibilities:** User Management, Authentication & Authorization, KYC, Admin Management, and administrative Limits & Configurations (`FR-01`, `FR-02`, `FR-21`, `FR-24`).
+- **Target Deliverables:** Auth APIs, User APIs, KYC APIs, Admin APIs.
+- **Architectural Notes:**
+  - Administrative Limits & Configurations (`LimitConfiguration`) is implemented directly in `modules/identity-administration/limits/` (`LimitsModule`, `LimitsService`) under Shimaa's ownership, while cross-cutting fraud detection and velocity checks remain in `modules/supporting/fraud/` (`FraudModule` consumes `LimitsService`).
+
+| Module | Path (`backend/src/...`) | Primary Prisma Models | Traceable Requirements | DTOs / Interfaces / Policies | Dependencies | Planned Authorization | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **auth** | `modules/identity-administration/auth/` | *(Reads `User` via `UsersService`)* | `FR-01`, `ASM-07`, `NFR-SEC-01` | `LoginCredentialsDto`, `AuthenticatedUser` | `UsersModule` | Public (login); JWT verification | Ready for Sprint |
+| **users** | `modules/identity-administration/users/` | `User` | `FR-01`, `FR-21`, `US-01`, `US-29`, `UC-08` | `RegisterCustomerDto`, `UpdateAccountBlockDto` | `PrismaModule`, `AuditModule` | Public (register); `SUPPORT`/`ADMIN` (block/unblock) | Ready for Sprint |
+| **kyc** | `modules/identity-administration/kyc/` | `KycSubmission` | `FR-02`, `US-02`, `US-03`, `UC-08`, `APR-09` | `SubmitKycDto`, `ReviewKycSubmissionDto`, `assertKycReviewerInvariant` | `PrismaModule`, `UsersModule`, `AuditModule` | `CUSTOMER` (submit); `ADMIN` (review per `APR-09`; see `DEC-11`) | Ready + Policy Tested |
+| **limits** | `modules/identity-administration/limits/` | `LimitConfiguration` | `FR-18`, `FR-24`, `US-30`, `UC-11`, `DEC-03` | `UpdateLimitConfigurationDto`, `TierLimitPolicy` | `PrismaModule`, `AuditModule` | `ADMIN` (configure limits); internal read by `FraudService` | Ready for Sprint |
+
+---
+
+### Group 2 — Biller Management (`backend/src/modules/biller-management/`)
+- **Owner:** **Ahmed**
+- **Responsibilities:** Biller Management, Biller Catalog, Bill Inquiry, Biller Service Schemas, External Biller Integrations (`FR-06`, `FR-07`, `FR-08`, `FR-15`).
+- **Target Deliverables:** Biller APIs, Inquiry APIs, Integration Adapters (ElectroCo REST sync, AquaCo SOAP/XML, TopUpNet REST async, NetCo batch CSV).
+
+| Module | Path (`backend/src/...`) | Primary Prisma Models | Traceable Requirements | DTOs / Interfaces / Policies | Dependencies | Planned Authorization | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **billers** | `modules/biller-management/billers/` | `Biller`, `BillerServiceSchema` | `FR-06`, `FR-07`, `FR-15`, `US-08..10`, `UC-10` | `CreateBillerDto`, `BillerAdapter` port | `PrismaModule`, `AuditModule` | `CUSTOMER`/`AGENT` (catalog read); `ADMIN` (manage) | Foundation Ready |
+| **bill-inquiries** | `modules/biller-management/bill-inquiries/` | `BillInquiry` | `FR-08`, `US-11`, `US-12`, `APR-07` | `CreateBillInquiryDto` | `PrismaModule`, `BillersModule`, `FeesModule` | `CUSTOMER`, `AGENT` | Foundation Ready |
+
+---
+
+### Group 3 — Wallet & Financial Management (`backend/src/modules/wallet-financial/`)
+- **Owner:** **Mohammed**
+- **Responsibilities:** Wallet Management, Wallet Funding / Top-up, Double-Entry Ledger, Fees & Commissions, Agent Wallet Operations (`FR-03`, `FR-04`, `FR-05`, `FR-16`, `FR-17`, `FR-28`).
+- **Target Deliverables:** Wallet APIs, Ledger Services, Financial Operations.
+- **Architectural Notes:**
+  - `reconciliation` is **provisionally** placed under `wallet-financial/`; **its final ownership requires team confirmation**.
+
+| Module | Path (`backend/src/...`) | Primary Prisma Models | Traceable Requirements | DTOs / Interfaces / Policies | Dependencies | Planned Authorization | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **wallets** | `modules/wallet-financial/wallets/` | `Wallet`, `WalletFundingTransaction` | `FR-03`, `FR-04`, `US-04..07`, `UC-03`, `AMB-03..04` | `SimulatedCardTopUpDto`, `AgentCashTopUpDto` | `PrismaModule`, `UsersModule`, `LedgerModule`, `AuditModule`, `NotificationsModule` | `CUSTOMER` (balance/card top-up); `AGENT` (cash top-up) | Foundation Ready |
+| **ledger** | `modules/wallet-financial/ledger/` | `LedgerAccount`, `JournalTransaction`, `LedgerEntry` | `FR-05`, `FR-28`, `BR-FIN-01..03`, `APR-05`, `APR-10` | `LedgerEntryLineInput`, `PostJournalTransactionInput`, `DerivedWalletBalance` | `PrismaModule`, `AuditModule` | Internal service; `ADMIN` (daily totals `FR-28`) | Foundation Ready |
+| **fees** | `modules/wallet-financial/fees/` | `FeeConfiguration` | `FR-16`, `FR-17`, `FR-24`, `BR-FEE-01..05`, `UC-11` | `UpsertFeeConfigurationDto`, `FeeStrategy`, `FeeBreakdown` | `PrismaModule`, `BillersModule`, `PromotionsModule`, `AuditModule` | `ADMIN` (configure); internal read by `BillInquiries` & `Payments` | Foundation Ready |
+| **reconciliation** *(Provisional)* | `modules/wallet-financial/reconciliation/` | `SettlementFile`, `ReconciliationReport`, `ReconciliationEntry` | `FR-26`, `US-27`, `UC-07` | `IngestSettlementFileDto` | `PrismaModule`, `BillersModule`, `PaymentsModule`, `AuditModule`, `NotificationsModule` | `SUPPORT`, `ADMIN`, System scheduler | Foundation Ready *(Owner TBD confirmation)* |
+
+---
+
+### Group 4 — Payments & Transaction Processing (`backend/src/modules/payment-processing/`)
+- **Owner:** **Osama**
+- **Responsibilities:** Payment Orchestration, Payment State Management, Refunds, Payment Callbacks, Payment Retry Logic, Dispute Tickets (`FR-09`–`FR-14`, `FR-17`, `FR-20`, `FR-27`).
+- **Target Deliverables:** Payment APIs, Refund APIs, Transaction Processing.
+- **Architectural Notes:**
+  - `disputes` (`DisputeTicket`) remains independently modeled and must **not** be merged into `refunds` (`RefundTransaction`, `APR-04`).
+
+| Module | Path (`backend/src/...`) | Primary Prisma Models | Traceable Requirements | DTOs / Interfaces / Policies | Dependencies | Planned Authorization | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **payments** | `modules/payment-processing/payments/` | `Payment`, `PaymentStateHistory`, `PaymentCallback`, `AgentPaymentApproval` | `FR-09..15`, `FR-17`, `FR-20`, `UC-01`, `UC-02`, `UC-04`, `UC-05` | `InitiatePaymentDto`, `ProcessBillerCallbackDto`, `PaymentStateMachine` | `PrismaModule`, `UsersModule`, `WalletsModule`, `LedgerModule`, `BillersModule`, `BillInquiriesModule`, `FeesModule`, `FraudModule`, `AuditModule`, `NotificationsModule` | `CUSTOMER`, `AGENT` (pay); `SUPPORT` (search); Webhook signature | Foundation + State Machine Tested |
+| **refunds** | `modules/payment-processing/refunds/` | `RefundTransaction` | `FR-27`, `BR-REF-01`, `AMB-01`, `UC-06` | `CreateCompletedPaymentRefundDto` | `PrismaModule`, `PaymentsModule`, `LedgerModule`, `BillersModule`, `AuditModule`, `NotificationsModule` | `SUPPORT` (execute approved refund) | Foundation Ready |
+| **disputes** | `modules/payment-processing/disputes/` | `DisputeTicket` | `FR-27`, `US-28`, `UC-06`, `APR-04` | `OpenDisputeTicketDto`, `ResolveDisputeTicketDto` | `PrismaModule`, `PaymentsModule`, `RefundsModule`, `AuditModule`, `NotificationsModule` | `CUSTOMER` (open); `SUPPORT`/`ADMIN` (review — see `DEC-11`) | Foundation Ready |
+
+---
+
+### Supporting & Cross-Cutting Modules (`backend/src/modules/supporting/`)
+- **Owner:** **Pending Team Assignment** *(not arbitrarily assigned)*
+
+| Module | Path (`backend/src/...`) | Primary Prisma Models | Traceable Requirements | DTOs / Interfaces | Dependencies | Ownership & Boundary Notes | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **audit** | `modules/supporting/audit/` | `AuditLog` | `FR-25`, `NFR-AUD-01`, `UC-12`, `APR-11` | `RecordAuditLogInput` | `PrismaModule` | Preserves immutable financial & administrative audit logging across all groups. Final owner pending. | Foundation Ready |
+| **fraud** | `modules/supporting/fraud/` | *(Reads `LimitConfiguration` via `LimitsService`)* | `FR-18`, `FR-19`, `UC-09`, `BR-PAY-01..02`, `BR-FRD-01` | — | `PrismaModule`, `UsersModule`, `LimitsModule`, `AuditModule` | Cross-cutting fraud detection & velocity checks. Final module owner pending team approval. | Ready for Sprint |
+| **notifications** | `modules/supporting/notifications/` | `Notification`, `OutboxEvent` | `FR-22`, `FR-23`, `US-26`, `BR-NOT-01` | `NotificationAdapter`, `OutboundNotificationPayload` | `PrismaModule` | Reusable async notification & transactional outbox dispatcher across business modules. Final owner pending. | Foundation Ready |
+| **promotions** | `modules/supporting/promotions/` | `Promotion` | `FR-16`, `FR-24`, `US-31`, `BR-FEE-04`, `APR-08` | `ConfigurePromotionDto` | `PrismaModule`, `BillersModule`, `AuditModule` | Remains an independent domain module separated from `Biller` and `FeeConfiguration`. Final owner pending. | Foundation Ready |
+
+---
+
+## 3. Team Ownership & API Testing Matrix
+
+> Only `app` (`GET /`) and `health` (`GET /health/db`) have implemented HTTP endpoints and Postman collections today. API tester assignments remain **Unassigned** until confirmed by the team.
+
+| Group | Module | Backend Owner | API Tester | Postman Collection Path | Implementation Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Infrastructure | `app` (Root) | Shared | Unassigned | `backend/postman/collections/paylink-system/` | **Implemented** (`GET /`) |
+| Infrastructure | `health` | Shared | Unassigned | `backend/postman/collections/paylink-system/` | **Implemented** (`GET /health/db`) |
+| Group 1 — Identity & Admin | `auth` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Auth/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 1 — Identity & Admin | `users` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Users/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 1 — Identity & Admin | `kyc` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/KYC/` *(folders ready; endpoints planned)* | Ready + Policy Tested |
+| Group 1 — Identity & Admin | `limits` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Admin Limits/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 2 — Biller Management | `billers` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Billers/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 2 — Biller Management | `bill-inquiries` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Bill Inquiries/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 3 — Wallet & Financial | `wallets` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Wallets/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 3 — Wallet & Financial | `ledger` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Ledger/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 3 — Wallet & Financial | `fees` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Fees/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 3 — Wallet & Financial | `reconciliation` | **Mohammed** *(Provisional — confirmation pending)* | Unassigned | `backend/postman/collections/paylink-wallet-financial/Reconciliation/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 4 — Payment Processing | `payments` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Payments/` *(folders ready; endpoints planned)* | Ready + State Machine Tested |
+| Group 4 — Payment Processing | `refunds` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Refunds/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 4 — Payment Processing | `disputes` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Disputes/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Supporting (Cross-Cutting) | `audit` | *Pending Team Assignment* | Unassigned | *(Planned — no endpoints yet)* | Foundation Ready |
+| Supporting (Cross-Cutting) | `fraud` | *Pending Team Assignment* | Unassigned | *(Planned — cross-cutting service)* | Ready for Sprint |
+| Supporting (Cross-Cutting) | `notifications` | *Pending Team Assignment* | Unassigned | *(Planned — no endpoints yet)* | Foundation Ready |
+| Supporting (Cross-Cutting) | `promotions` | *Pending Team Assignment* | Unassigned | *(Planned — no endpoints yet)* | Foundation Ready |

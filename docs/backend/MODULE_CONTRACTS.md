@@ -1,0 +1,79 @@
+# PayLink — Cross-Module Contracts & Integration Guide
+
+**Document date:** 2026-12-06  
+**Verification:** Acyclic DI graph tested in `backend/src/app.module.spec.ts` (zero `forwardRef` usages).
+
+---
+
+## 1. Four Core Module Groups & Ownership
+
+| Group | Owner | Folder (`backend/src/modules/...`) | Modules | Primary Responsibilities |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Identity & Administration** | **Shimaa** | `identity-administration/` | `auth`, `users`, `kyc`, `limits` | User management, JWT auth (`TOKEN_VERIFIER`), RBAC, KYC submissions/reviews (`APR-09`), admin limits (`LimitConfiguration`) |
+| **2. Biller Management** | **Ahmed** | `biller-management/` | `billers`, `bill-inquiries` | Biller catalog, service schemas, external protocol adapters (`BillerAdapter`), live bill inquiries (`APR-07`) |
+| **3. Wallet & Financial** | **Mohammed** | `wallet-financial/` | `wallets`, `ledger`, `fees`, `reconciliation` *(provisional)* | Wallet balances & funding (card/agent cash), double-entry ledger, fee strategies & 40% commission, daily settlement reconciliation |
+| **4. Payment Processing** | **Osama** | `payment-processing/` | `payments`, `refunds`, `disputes` | Payment orchestration, `PaymentStateMachine`, idempotency, 10s timeout & 1/5/15m retries, TopUpNet callbacks, completed-payment refunds (`AMB-01`), independent disputes (`APR-04`) |
+| **Supporting (Cross-Cutting)** | *Pending Approval* | `supporting/` | `audit`, `fraud`, `notifications`, `promotions` | Immutable audit logging, velocity/limit risk guard, async notifications/outbox, independent zero-fee promotions (`APR-08`) |
+
+---
+
+## 2. Dependency Direction & Integration Rules
+
+```text
+Shared Infrastructure (common/, prisma/, config/)
+   ▲
+Supporting Leaves (audit, notifications)
+   ▲
+Group 1: Identity & Administration (users → auth, kyc; limits)
+   ▲
+Supporting Risk/Promo (fraud → users, limits; promotions → billers)
+   ▲
+Group 2: Biller Management (billers; bill-inquiries → billers, fees)
+   ▲
+Group 3: Wallet & Financial (ledger → wallets; fees → billers, promotions)
+   ▲
+Group 4: Payment Processing (payments → users, wallets, ledger, billers, bill-inquiries, fees, fraud, audit, notifications;
+                             refunds → payments, ledger, billers, audit, notifications;
+                             disputes → payments, refunds, audit, notifications)
+   ▲
+Reconciliation (provisional in Group 3: reconciliation → billers, payments, audit, notifications)
+```
+
+### Mandatory Cross-Module Rules
+1. **Never query or mutate another module's private internals directly.** Import the owning module and call its exported NestJS service.
+2. **Share atomic ACID transactions via `PrismaTransactionClient` (`tx`):** Call `prisma.runInTransaction(async (tx) => ...)` at the orchestrating service boundary and pass `tx` into participating methods (`LedgerService.postBalancedJournal`, `AuditService.record`, `NotificationsService.enqueueNotification`, `LimitsService.updateTierLimit`).
+3. **Never introduce circular dependencies or `forwardRef`.**
+4. **Consume shared auth via `BearerAuthGuard` + `RolesGuard`:** Import `AuthModule` where `BearerAuthGuard` is used; `AuthModule` exports `TOKEN_VERIFIER` bound to `AuthService`.
+
+---
+
+## 3. Public Service & Port Contracts Matrix
+
+| Module | Exported Service / Token | Key Cross-Module Contracts Provided | Consumed By |
+| :--- | :--- | :--- | :--- |
+| `auth` | `AuthService`, `TOKEN_VERIFIER` | `authenticate(dto)`, `verifyAccessToken(token): Promise<AuthenticatedUser>` | All protected controllers (`BearerAuthGuard`) |
+| `users` | `UsersService` | `registerCustomer`, `findById`, `findByPhoneNumber`, `updateVerificationTier`, `setManualBlock` | `auth`, `kyc`, `wallets`, `fraud`, `payments` |
+| `kyc` | `KycService` | `submitDocuments`, `reviewSubmission` (`assertKycReviewerInvariant`) | Identity APIs |
+| `limits` | `LimitsService` | `getTierLimit(tier)`, `listAllTierLimits()`, `updateTierLimit(dto, actorId, tx?)` | `fraud` (and Admin APIs) |
+| `billers` | `BillersService`, `BillerAdapter` port | `listActiveBillers`, `findByCode`, `createBiller`, `updateBillerStatus`, adapter port (`inquireBill`, `executePayment`, `queryPaymentStatus`, `notifyCancellation`) | `bill-inquiries`, `promotions`, `fees`, `payments`, `refunds`, `reconciliation` |
+| `bill-inquiries` | `BillInquiriesService` | `inquireBill(requester, dto)`, `findByReference(ref)` | `payments` |
+| `ledger` | `LedgerService` | `postBalancedJournal(input, tx?)`, `computeWalletBalance(walletId, tx?)`, `getDailyOperationalTotals(date)` | `wallets`, `payments`, `refunds` |
+| `wallets` | `WalletsService` | `getWalletBalanceForUser`, `topUpBySimulatedCard`, `topUpByAgentCash` | `payments` |
+| `fees` | `FeesService`, `FeeStrategy` port | `calculateFeeBreakdown(billerId, billAmount, isAgentAssisted)`, `upsertFeeConfiguration` | `bill-inquiries`, `payments` |
+| `reconciliation` | `ReconciliationService` | `ingestAndReconcile(dto)`, `getReportByDate(date)` | Support/Admin APIs & nightly scheduler |
+| `payments` | `PaymentsService`, `PaymentStateMachine` | `initiatePayment`, `findByReference`, `processBillerCallback`, `requeryUnknownPayment`, `assertTransition` | `refunds`, `disputes`, `reconciliation` |
+| `refunds` | `RefundsService` | `executeCompletedPaymentRefund(approver, dto)` | `disputes` |
+| `disputes` | `DisputesService` | `openDispute`, `approveDispute`, `rejectDispute` | Customer & Support APIs |
+| `audit` | `AuditService` | `record(input, tx?)`, `findByEntity(type, id)` | All domain modules |
+| `fraud` | `FraudService` | `evaluatePaymentEligibility(userId, billAmount)`, `evaluateVelocityWindow(userId)` | `payments` |
+| `notifications` | `NotificationsService`, `NotificationAdapter` port | `enqueueNotification(payload, tx?)`, `processPendingRetries()` | `wallets`, `payments`, `refunds`, `disputes`, `reconciliation` |
+| `promotions` | `PromotionsService` | `findActivePromotionForBiller(billerId, at)`, `configurePromotion(dto, actorId)` | `fees` |
+
+---
+
+## 4. Shared Contracts (`backend/src/common/` & `backend/src/prisma/`)
+- **Enums (`common/enums/domain.enums.ts`):** All 29 PostgreSQL/Prisma enums.
+- **References & Money (`common/types/shared-contracts.interface.ts`):** `UserReference`, `WalletReference`, `BillerReference`, `PaymentReference`, `MoneyAmount`, `PaginatedResult<T>`, `DECIMAL_AMOUNT_PATTERN`, `PERCENTAGE_POINTS_PATTERN`, `POSITIVE_BIGINT_STRING_PATTERN`.
+- **Serialization & Exact Math (`common/utils/serialization.util.ts`):** `serializeApiValue`, `toMoneyString`, `applyPercentagePoints`, `sumMoneyAmounts`.
+- **Transactions (`prisma/prisma.types.ts`):** `PrismaTransactionClient`, `FinancialTransactionOptions`.
+- **Errors (`common/exceptions/domain.exception.ts`):** `DomainErrorCode`, `DomainException`.

@@ -1,5 +1,12 @@
-// This is your Prisma schema file.
-// Learn more about it in the docs: https://pris.ly/d/prisma-schema
+// PayLink — Finalized Prisma 7 Schema
+// Sources: docs/requirements.md, docs/design/paylink-erd.md,
+// docs/design/class_diagram.md, docs/database/DECISION_REGISTER.md.
+//
+// Precision & Scale Standard (DEC-01):
+// - EGP monetary values & fees: @db.Decimal(18, 2)
+// - Percentage rates: @db.Decimal(5, 2) stored as explicit percentage points
+//   (e.g., 1.50 = 1.5%, 2.20 = 2.2%, 40.00 = 40%).
+// - All timestamps: UTC @db.Timestamptz(6).
 
 generator client {
   provider     = "prisma-client"
@@ -9,4 +16,772 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+// ============================================================================
+// DOMAIN ENUMS (APR-02, DEC-02, DEC-07)
+// ============================================================================
+
+enum UserRole {
+  CUSTOMER
+  AGENT
+  SUPPORT
+  ADMIN
+}
+
+enum VerificationTier {
+  BASIC
+  VERIFIED
+}
+
+enum KycStatus {
+  UNVERIFIED
+  PENDING_REVIEW
+  VERIFIED
+  REJECTED
+}
+
+enum KycSubmissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AccountStatus {
+  ACTIVE
+  VELOCITY_BLOCKED
+  MANUALLY_BLOCKED
+  DEACTIVATED
+}
+
+enum EntrySide {
+  DEBIT
+  CREDIT
+}
+
+enum LedgerAccountType {
+  ASSET
+  LIABILITY
+  REVENUE
+  EXPENSE
+  CLEARING
+}
+
+enum BalanceBucket {
+  AVAILABLE
+  HELD
+  SYSTEM
+}
+
+enum JournalTransactionType {
+  TOP_UP_CARD
+  TOP_UP_AGENT_CASH
+  PAYMENT_HOLD
+  PAYMENT_SETTLEMENT
+  PAYMENT_HOLD_RELEASE
+  FEE_INCOME
+  AGENT_COMMISSION
+  DISPUTE_REFUND
+}
+
+enum JournalStatus {
+  POSTED
+  VOIDED
+}
+
+enum WalletFundingType {
+  SIMULATED_CARD
+  AGENT_CASH
+}
+
+enum WalletFundingStatus {
+  INITIATED
+  COMPLETED
+  FAILED
+}
+
+enum BillerStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum BillerProtocol {
+  REST_SYNC
+  SOAP_XML
+  REST_ASYNC
+  BATCH_CSV
+}
+
+enum BillInquiryStatus {
+  ACTIVE
+  CONSUMED
+  EXPIRED
+  FAILED
+}
+
+enum PaymentStatus {
+  INITIATED
+  FUNDS_HELD
+  SENT_TO_BILLER
+  COMPLETED
+  FAILED
+  UNKNOWN
+  REFUNDED
+  REJECTED
+}
+
+enum ActorType {
+  CUSTOMER
+  AGENT
+  SUPPORT
+  ADMIN
+  SYSTEM
+  BILLER_CALLBACK
+}
+
+enum CallbackProcessingStatus {
+  RECEIVED
+  PROCESSED
+  DUPLICATE_IGNORED
+  FAILED
+  INVALID_SIGNATURE
+}
+
+enum ApprovalStatus {
+  PENDING
+  VERIFIED
+  EXPIRED
+  LOCKED
+}
+
+enum DisputeStatus {
+  PENDING_SUPPORT_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum RefundStatus {
+  INITIATED
+  COMPLETED
+  FAILED
+}
+
+enum BillerCancellationStatus {
+  NOT_SENT
+  SENT
+  CONFIRMED
+  REJECTED_BY_BILLER
+}
+
+enum FeeType {
+  FIXED
+  PERCENTAGE
+  TIERED
+}
+
+enum NotificationChannel {
+  SMS
+  PUSH
+  EMAIL
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  UNDELIVERED
+}
+
+enum OutboxEventStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
+enum SettlementFileStatus {
+  RECEIVED
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+enum ReconciliationReportStatus {
+  GENERATED
+  IN_REVIEW
+  RESOLVED
+}
+
+enum ReconciliationMatchResult {
+  RECONCILED
+  RECONCILED_LATE
+  RECONCILED_REFUNDED
+  CRITICAL_DISCREPANCY
+  MISSING_IN_BILLER
+  AMOUNT_MISMATCH
+}
+
+// ============================================================================
+// 1. IDENTITY, KYC & LIMITS
+// ============================================================================
+
+model User {
+  id                   BigInt           @id @default(autoincrement())
+  email                String?          @unique
+  phoneNumber          String           @unique @map("phone_number")
+  passwordHash         String           @map("password_hash")
+  fullName             String           @map("full_name")
+  role                 UserRole         @default(CUSTOMER)
+  verificationTier     VerificationTier @default(BASIC) @map("verification_tier")
+  status               AccountStatus    @default(ACTIVE)
+  kycStatus            KycStatus        @default(UNVERIFIED) @map("kyc_status")
+  velocityBlockedUntil DateTime?        @map("velocity_blocked_until") @db.Timestamptz(6)
+  deletedAt            DateTime?        @map("deleted_at") @db.Timestamptz(6)
+  createdAt            DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  wallet                    Wallet?
+  kycSubmissions            KycSubmission[]            @relation("KycSubmittedBy")
+  reviewedKycSubmissions    KycSubmission[]            @relation("KycReviewedBy")
+  walletFundingTransactions WalletFundingTransaction[]
+  billInquiries             BillInquiry[]
+  payments                  Payment[]
+  requestedDisputes         DisputeTicket[]            @relation("DisputeRequestedBy")
+  reviewedDisputes          DisputeTicket[]            @relation("DisputeReviewedBy")
+  auditLogs                 AuditLog[]
+  notifications             Notification[]
+
+  @@index([role, status])
+  @@index([deletedAt])
+  @@map("users")
+}
+
+model KycSubmission {
+  id                BigInt              @id @default(autoincrement())
+  userId            BigInt              @map("user_id")
+  // APR-09: NULL when PENDING; Admin user ID when APPROVED or REJECTED
+  reviewedByUserId  BigInt?             @map("reviewed_by_user_id")
+  documentType      String              @map("document_type")
+  documentReference String              @map("document_reference")
+  status            KycSubmissionStatus @default(PENDING)
+  reviewNote        String?             @map("review_note")
+  submittedAt       DateTime            @default(now()) @map("submitted_at") @db.Timestamptz(6)
+  reviewedAt        DateTime?           @map("reviewed_at") @db.Timestamptz(6)
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user           User  @relation("KycSubmittedBy", fields: [userId], references: [id], onDelete: Restrict)
+  reviewedByUser User? @relation("KycReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([userId, status])
+  @@index([reviewedByUserId])
+  @@map("kyc_submissions")
+}
+
+model Wallet {
+  id        BigInt   @id @default(autoincrement())
+  userId    BigInt   @unique @map("user_id")
+  currency  String   @default("EGP")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user                       User                       @relation(fields: [userId], references: [id], onDelete: Restrict)
+  ledgerAccounts             LedgerAccount[]
+  fundingTransactions        WalletFundingTransaction[] @relation("FundingDestinationWallet")
+  sourcedFundingTransactions WalletFundingTransaction[] @relation("FundingSourceWallet")
+  fundedPayments             Payment[]                  @relation("PaymentPayerWallet")
+  agentPayments              Payment[]                  @relation("PaymentAgentWallet")
+
+  @@map("wallets")
+}
+
+// DEC-03: Tier-keyed limit configuration with single-payment bounds (BR-PAY-01..02, FR-24).
+model LimitConfiguration {
+  id                BigInt           @id @default(autoincrement())
+  verificationTier  VerificationTier @unique @map("verification_tier")
+  dailyPaymentLimit Decimal          @map("daily_payment_limit") @db.Decimal(18, 2)
+  minSinglePayment  Decimal          @default(5.00) @map("min_single_payment") @db.Decimal(18, 2)
+  maxSinglePayment  Decimal          @default(10000.00) @map("max_single_payment") @db.Decimal(18, 2)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("limit_configurations")
+}
+
+// ============================================================================
+// 2. WALLET & DOUBLE-ENTRY LEDGER
+// ============================================================================
+
+// APR-05, APR-10, DEC-05: Independent LedgerAccount entity.
+// Wallet accounts (AVAILABLE / HELD) require walletId; SYSTEM accounts require walletId = NULL.
+model LedgerAccount {
+  id            BigInt            @id @default(autoincrement())
+  walletId      BigInt?           @map("wallet_id")
+  accountCode   String            @unique @map("account_code")
+  accountType   LedgerAccountType @map("account_type")
+  normalSide    EntrySide         @map("normal_side")
+  currency      String            @default("EGP")
+  balanceBucket BalanceBucket     @map("balance_bucket")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  wallet        Wallet?       @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  ledgerEntries LedgerEntry[]
+
+  @@unique([walletId, balanceBucket])
+  @@index([walletId])
+  @@index([accountType, balanceBucket])
+  @@map("ledger_accounts")
+}
+
+// DEC-04: Three nullable source FKs with DB-level exclusivity CHECK constraint.
+model JournalTransaction {
+  id                         BigInt                 @id @default(autoincrement())
+  referenceNumber            String                 @unique @map("reference_number")
+  transactionType            JournalTransactionType @map("transaction_type")
+  status                     JournalStatus          @default(POSTED)
+  description                String?
+  walletFundingTransactionId BigInt?                @map("wallet_funding_transaction_id")
+  paymentId                  BigInt?                @map("payment_id")
+  refundTransactionId        BigInt?                @map("refund_transaction_id")
+  createdAt                  DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  walletFundingTransaction WalletFundingTransaction? @relation(fields: [walletFundingTransactionId], references: [id], onDelete: Restrict)
+  payment                  Payment?                  @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  refundTransaction        RefundTransaction?        @relation(fields: [refundTransactionId], references: [id], onDelete: Restrict)
+  ledgerEntries            LedgerEntry[]
+
+  @@index([walletFundingTransactionId])
+  @@index([paymentId])
+  @@index([refundTransactionId])
+  @@index([transactionType, createdAt])
+  @@map("journal_transactions")
+}
+
+// Append-only immutable double-entry ledger line (BR-FIN-02, APR-05).
+model LedgerEntry {
+  id                   BigInt    @id @default(autoincrement())
+  ledgerAccountId      BigInt    @map("ledger_account_id")
+  journalTransactionId BigInt    @map("journal_transaction_id")
+  entrySide            EntrySide @map("entry_side")
+  amount               Decimal   @db.Decimal(18, 2)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  ledgerAccount      LedgerAccount      @relation(fields: [ledgerAccountId], references: [id], onDelete: Restrict)
+  journalTransaction JournalTransaction @relation(fields: [journalTransactionId], references: [id], onDelete: Restrict)
+  auditLog           AuditLog?
+
+  @@index([ledgerAccountId, createdAt])
+  @@index([journalTransactionId])
+  @@map("ledger_entries")
+}
+
+// DEC-08: walletId = credited destination wallet; sourceWalletId = agent wallet for AGENT_CASH top-ups (ASM-05).
+model WalletFundingTransaction {
+  id                BigInt              @id @default(autoincrement())
+  walletId          BigInt              @map("wallet_id")
+  sourceWalletId    BigInt?             @map("source_wallet_id")
+  initiatedByUserId BigInt              @map("initiated_by_user_id")
+  referenceNumber   String              @unique @map("reference_number")
+  idempotencyKey    String              @unique @map("idempotency_key")
+  transactionType   WalletFundingType   @map("transaction_type")
+  amount            Decimal             @db.Decimal(18, 2)
+  status            WalletFundingStatus @default(INITIATED)
+  externalReference String?             @map("external_reference")
+  completedAt       DateTime?           @map("completed_at") @db.Timestamptz(6)
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  wallet              Wallet               @relation("FundingDestinationWallet", fields: [walletId], references: [id], onDelete: Restrict)
+  sourceWallet        Wallet?              @relation("FundingSourceWallet", fields: [sourceWalletId], references: [id], onDelete: Restrict)
+  initiatedByUser     User                 @relation(fields: [initiatedByUserId], references: [id], onDelete: Restrict)
+  journalTransactions JournalTransaction[]
+
+  @@index([walletId, createdAt])
+  @@index([sourceWalletId])
+  @@index([initiatedByUserId])
+  @@map("wallet_funding_transactions")
+}
+
+// ============================================================================
+// 3. BILLERS, INQUIRIES, PAYMENTS, DISPUTES & REFUNDS
+// ============================================================================
+
+model Biller {
+  id             BigInt         @id @default(autoincrement())
+  code           String         @unique
+  name           String
+  category       String
+  protocol       BillerProtocol
+  status         BillerStatus   @default(ACTIVE)
+  endpointConfig Json           @map("endpoint_config")
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  serviceSchemas    BillerServiceSchema[]
+  billInquiries     BillInquiry[]
+  payments          Payment[]
+  feeConfigurations FeeConfiguration[]
+  promotions        Promotion[]
+  settlementFiles   SettlementFile[]
+
+  @@index([status, category])
+  @@map("billers")
+}
+
+model BillerServiceSchema {
+  id              BigInt   @id @default(autoincrement())
+  billerId        BigInt   @map("biller_id")
+  fieldName       String   @map("field_name")
+  fieldLabel      String   @map("field_label")
+  fieldType       String   @map("field_type")
+  isRequired      Boolean  @default(true) @map("is_required")
+  validationRegex String?  @map("validation_regex")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  biller Biller @relation(fields: [billerId], references: [id], onDelete: Restrict)
+
+  @@unique([billerId, fieldName])
+  @@map("biller_service_schemas")
+}
+
+// APR-07: billerId is mandatory; every BillInquiry references a Biller.
+model BillInquiry {
+  id                BigInt            @id @default(autoincrement())
+  billerId          BigInt            @map("biller_id")
+  requestedByUserId BigInt            @map("requested_by_user_id")
+  inquiryReference  String            @unique @map("inquiry_reference")
+  billReference     String            @map("bill_reference")
+  inquiryData       Json              @map("inquiry_data")
+  outstandingAmount Decimal           @map("outstanding_amount") @db.Decimal(18, 2)
+  feeAmount         Decimal           @map("fee_amount") @db.Decimal(18, 2)
+  totalDue          Decimal           @map("total_due") @db.Decimal(18, 2)
+  status            BillInquiryStatus @default(ACTIVE)
+  expiresAt         DateTime          @map("expires_at") @db.Timestamptz(6)
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  biller          Biller   @relation(fields: [billerId], references: [id], onDelete: Restrict)
+  requestedByUser User     @relation(fields: [requestedByUserId], references: [id], onDelete: Restrict)
+  payment         Payment?
+
+  @@index([billerId, createdAt])
+  @@index([requestedByUserId, createdAt])
+  @@index([status, expiresAt])
+  @@map("bill_inquiries")
+}
+
+model Payment {
+  id                           BigInt        @id @default(autoincrement())
+  billInquiryId                BigInt?       @unique @map("bill_inquiry_id")
+  billerId                     BigInt        @map("biller_id")
+  initiatedByUserId            BigInt        @map("initiated_by_user_id")
+  payerWalletId                BigInt        @map("payer_wallet_id")
+  // APR-06, DEC-08: Nullable agent wallet for agent-assisted payment & commission
+  agentWalletId                BigInt?       @map("agent_wallet_id")
+  idempotencyKey               String        @unique @map("idempotency_key")
+  paymentReference             String        @unique @map("payment_reference")
+  billReference                String        @map("bill_reference")
+  billAmount                   Decimal       @map("bill_amount") @db.Decimal(18, 2)
+  serviceFee                   Decimal       @map("service_fee") @db.Decimal(18, 2)
+  agentCommission              Decimal       @default(0.00) @map("agent_commission") @db.Decimal(18, 2)
+  totalAmount                  Decimal       @map("total_amount") @db.Decimal(18, 2)
+  status                       PaymentStatus @default(INITIATED)
+  externalTransactionReference String?       @map("external_transaction_reference")
+  retryCount                   Int           @default(0) @map("retry_count")
+  nextRetryAt                  DateTime?     @map("next_retry_at") @db.Timestamptz(6)
+  completedAt                  DateTime?     @map("completed_at") @db.Timestamptz(6)
+  createdAt                    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  billInquiry           BillInquiry?           @relation(fields: [billInquiryId], references: [id], onDelete: Restrict)
+  biller                Biller                 @relation(fields: [billerId], references: [id], onDelete: Restrict)
+  initiatedByUser       User                   @relation(fields: [initiatedByUserId], references: [id], onDelete: Restrict)
+  payerWallet           Wallet                 @relation("PaymentPayerWallet", fields: [payerWalletId], references: [id], onDelete: Restrict)
+  agentWallet           Wallet?                @relation("PaymentAgentWallet", fields: [agentWalletId], references: [id], onDelete: Restrict)
+  stateHistory          PaymentStateHistory[]
+  callbacks             PaymentCallback[]
+  agentApprovals        AgentPaymentApproval[]
+  refundTransactions    RefundTransaction[]
+  disputeTicket         DisputeTicket?
+  journalTransactions   JournalTransaction[]
+  notifications         Notification[]
+  reconciliationEntries ReconciliationEntry[]
+
+  @@index([payerWalletId, createdAt])
+  @@index([initiatedByUserId, createdAt])
+  @@index([billerId, status])
+  @@index([status, nextRetryAt])
+  @@map("payments")
+}
+
+// Append-only immutable payment lifecycle transition trail.
+model PaymentStateHistory {
+  id         BigInt         @id @default(autoincrement())
+  paymentId  BigInt         @map("payment_id")
+  fromStatus PaymentStatus? @map("from_status")
+  toStatus   PaymentStatus  @map("to_status")
+  actorType  ActorType      @map("actor_type")
+  actorId    BigInt?        @map("actor_id")
+  reason     String?
+  changedAt  DateTime       @default(now()) @map("changed_at") @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId, changedAt])
+  @@map("payment_state_history")
+}
+
+model PaymentCallback {
+  id                           BigInt                   @id @default(autoincrement())
+  paymentId                    BigInt                   @map("payment_id")
+  externalEventId              String                   @unique @map("external_event_id")
+  externalTransactionReference String                   @map("external_transaction_reference")
+  eventType                    String                   @map("event_type")
+  payload                      Json
+  signatureValid               Boolean                  @map("signature_valid")
+  processingStatus             CallbackProcessingStatus @default(RECEIVED) @map("processing_status")
+  receivedAt                   DateTime                 @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt                  DateTime?                @map("processed_at") @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId, receivedAt])
+  @@map("payment_callbacks")
+}
+
+model AgentPaymentApproval {
+  id           BigInt         @id @default(autoincrement())
+  paymentId    BigInt         @map("payment_id")
+  otpHash      String         @map("otp_hash")
+  status       ApprovalStatus @default(PENDING)
+  attemptCount Int            @default(0) @map("attempt_count")
+  expiresAt    DateTime       @map("expires_at") @db.Timestamptz(6)
+  verifiedAt   DateTime?      @map("verified_at") @db.Timestamptz(6)
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId, status])
+  @@map("agent_payment_approvals")
+}
+
+// APR-04: Independent DisputeTicket entity separate from RefundTransaction.
+model DisputeTicket {
+  id                BigInt        @id @default(autoincrement())
+  paymentId         BigInt        @unique @map("payment_id")
+  requestedByUserId BigInt        @map("requested_by_user_id")
+  reviewedByUserId  BigInt?       @map("reviewed_by_user_id")
+  reason            String
+  status            DisputeStatus @default(PENDING_SUPPORT_REVIEW)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  resolvedAt        DateTime?     @map("resolved_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  payment           Payment            @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  requestedByUser   User               @relation("DisputeRequestedBy", fields: [requestedByUserId], references: [id], onDelete: Restrict)
+  reviewedByUser    User?              @relation("DisputeReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: Restrict)
+  refundTransaction RefundTransaction?
+
+  @@index([requestedByUserId, status])
+  @@index([reviewedByUserId])
+  @@map("dispute_tickets")
+}
+
+model RefundTransaction {
+  id                       BigInt                   @id @default(autoincrement())
+  paymentId                BigInt                   @map("payment_id")
+  disputeTicketId          BigInt?                  @unique @map("dispute_ticket_id")
+  refundAmount             Decimal                  @map("refund_amount") @db.Decimal(18, 2)
+  status                   RefundStatus             @default(INITIATED)
+  reason                   String
+  billerCancellationStatus BillerCancellationStatus @default(NOT_SENT) @map("biller_cancellation_status")
+  createdAt                DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  payment             Payment              @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  disputeTicket       DisputeTicket?       @relation(fields: [disputeTicketId], references: [id], onDelete: Restrict)
+  journalTransactions JournalTransaction[]
+
+  @@index([paymentId])
+  @@map("refund_transactions")
+}
+
+// ============================================================================
+// 4. FEES, PROMOTIONS, AUDIT, NOTIFICATIONS & OUTBOX EVENTS
+// ============================================================================
+
+model FeeConfiguration {
+  id             BigInt   @id @default(autoincrement())
+  billerId       BigInt   @map("biller_id")
+  feeType        FeeType  @map("fee_type")
+  fixedAmount    Decimal? @map("fixed_amount") @db.Decimal(18, 2)
+  // DEC-01: Percentage points (e.g., 1.50 = 1.5%, 2.20 = 2.2%)
+  percentageRate Decimal? @map("percentage_rate") @db.Decimal(5, 2)
+  minFee         Decimal? @map("min_fee") @db.Decimal(18, 2)
+  tierThreshold  Decimal? @map("tier_threshold") @db.Decimal(18, 2)
+  tierLowFee     Decimal? @map("tier_low_fee") @db.Decimal(18, 2)
+  tierHighFee    Decimal? @map("tier_high_fee") @db.Decimal(18, 2)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  biller Biller @relation(fields: [billerId], references: [id], onDelete: Restrict)
+
+  @@index([billerId])
+  @@map("fee_configurations")
+}
+
+// APR-08: Independent Promotion entity separated from Biller & FeeConfiguration.
+model Promotion {
+  id               BigInt   @id @default(autoincrement())
+  billerId         BigInt   @map("biller_id")
+  isPromoActive    Boolean  @default(false) @map("is_promo_active")
+  promoFeeOverride Decimal  @default(0.00) @map("promo_fee_override") @db.Decimal(18, 2)
+  promoStartsAt    DateTime @map("promo_starts_at") @db.Timestamptz(6)
+  promoEndsAt      DateTime @map("promo_ends_at") @db.Timestamptz(6)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  biller Biller @relation(fields: [billerId], references: [id], onDelete: Restrict)
+
+  @@index([billerId, isPromoActive, promoStartsAt, promoEndsAt])
+  @@map("promotions")
+}
+
+// APR-11, DEC-06: Immutable audit trail. Never cascade-deleted.
+model AuditLog {
+  id            BigInt    @id @default(autoincrement())
+  actorUserId   BigInt?   @map("actor_user_id")
+  ledgerEntryId BigInt?   @unique @map("ledger_entry_id")
+  actorType     ActorType @map("actor_type")
+  action        String
+  entityType    String    @map("entity_type")
+  entityId      BigInt    @map("entity_id")
+  beforeState   Json?     @map("before_state")
+  afterState    Json?     @map("after_state")
+  rationale     String?
+  ipAddress     String?   @map("ip_address")
+  correlationId String?   @map("correlation_id")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  actorUser   User?        @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+  ledgerEntry LedgerEntry? @relation(fields: [ledgerEntryId], references: [id], onDelete: Restrict)
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@index([correlationId])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id            BigInt              @id @default(autoincrement())
+  userId        BigInt              @map("user_id")
+  paymentId     BigInt?             @map("payment_id")
+  outboxEventId BigInt?             @map("outbox_event_id")
+  channel       NotificationChannel
+  destination   String
+  messageBody   String              @map("message_body")
+  status        NotificationStatus  @default(PENDING)
+  retryCount    Int                 @default(0) @map("retry_count")
+  nextRetryAt   DateTime?           @map("next_retry_at") @db.Timestamptz(6)
+  lastError     String?             @map("last_error")
+  sentAt        DateTime?           @map("sent_at") @db.Timestamptz(6)
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  payment     Payment?     @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  outboxEvent OutboxEvent? @relation(fields: [outboxEventId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([status, nextRetryAt])
+  @@map("notifications")
+}
+
+model OutboxEvent {
+  id            BigInt            @id @default(autoincrement())
+  aggregateType String            @map("aggregate_type")
+  aggregateId   BigInt            @map("aggregate_id")
+  eventType     String            @map("event_type")
+  payload       Json
+  status        OutboxEventStatus @default(PENDING)
+  retryCount    Int               @default(0) @map("retry_count")
+  nextAttemptAt DateTime?         @map("next_attempt_at") @db.Timestamptz(6)
+  publishedAt   DateTime?         @map("published_at") @db.Timestamptz(6)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  notifications Notification[]
+
+  @@index([status, nextAttemptAt])
+  @@index([aggregateType, aggregateId])
+  @@map("outbox_events")
+}
+
+// ============================================================================
+// 5. SETTLEMENT & RECONCILIATION
+// ============================================================================
+
+model SettlementFile {
+  id           BigInt               @id @default(autoincrement())
+  billerId     BigInt               @map("biller_id")
+  fileName     String               @map("file_name")
+  fileChecksum String               @unique @map("file_checksum")
+  businessDate DateTime             @map("business_date") @db.Date
+  storageKey   String               @map("storage_key")
+  status       SettlementFileStatus @default(RECEIVED)
+  recordCount  Int                  @default(0) @map("record_count")
+  receivedAt   DateTime             @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt  DateTime?            @map("processed_at") @db.Timestamptz(6)
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  biller               Biller                @relation(fields: [billerId], references: [id], onDelete: Restrict)
+  reconciliationReport ReconciliationReport?
+
+  @@index([billerId, businessDate])
+  @@map("settlement_files")
+}
+
+model ReconciliationReport {
+  id                 BigInt                     @id @default(autoincrement())
+  settlementFileId   BigInt                     @unique @map("settlement_file_id")
+  reportDate         DateTime                   @map("report_date") @db.Date
+  totalRecords       Int                        @default(0) @map("total_records")
+  matchedRecords     Int                        @default(0) @map("matched_records")
+  discrepancyRecords Int                        @default(0) @map("discrepancy_records")
+  status             ReconciliationReportStatus @default(GENERATED)
+  summaryJson        Json                       @map("summary_json")
+  createdAt          DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  settlementFile SettlementFile        @relation(fields: [settlementFileId], references: [id], onDelete: Restrict)
+  entries        ReconciliationEntry[]
+
+  @@index([reportDate])
+  @@map("reconciliation_reports")
+}
+
+model ReconciliationEntry {
+  id                     BigInt                    @id @default(autoincrement())
+  reconciliationReportId BigInt                    @map("reconciliation_report_id")
+  paymentId              BigInt?                   @map("payment_id")
+  billerTransactionRef   String                    @map("biller_transaction_ref")
+  billerStatus           String                    @map("biller_status")
+  internalStatus         PaymentStatus?            @map("internal_status")
+  billerAmount           Decimal                   @map("biller_amount") @db.Decimal(18, 2)
+  internalAmount         Decimal?                  @map("internal_amount") @db.Decimal(18, 2)
+  matchResult            ReconciliationMatchResult @map("match_result")
+  resolutionAction       String?                   @map("resolution_action")
+  createdAt              DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  reconciliationReport ReconciliationReport @relation(fields: [reconciliationReportId], references: [id], onDelete: Restrict)
+  payment              Payment?             @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([reconciliationReportId, matchResult])
+  @@index([paymentId])
+  @@map("reconciliation_entries")
 }

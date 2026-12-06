@@ -1,0 +1,26 @@
+import { RequestMethod, type INestApplication } from '@nestjs/common';
+import { SafeHttpExceptionFilter } from './common/filters/http-exception.filter.js';
+import { ApiResponseInterceptor } from './common/interceptors/api-response.interceptor.js';
+import { createAppValidationPipe } from './common/pipes/app-validation.pipe.js';
+
+/**
+ * Shared application bootstrap configuration used by both production startup
+ * (`main.ts`) and E2E test suites so routing, validation, serialization, and
+ * error envelopes behave identically everywhere.
+ *
+ * - Business routes mount automatically under `/api/v1`.
+ * - Infrastructure endpoints (`GET /`, `GET /health/db`) are excluded to
+ *   preserve existing contracts and Docker healthchecks.
+ */
+export function configureApp(app: INestApplication): void {
+  app.enableShutdownHooks();
+  app.setGlobalPrefix('api/v1', {
+    exclude: [
+      { path: '', method: RequestMethod.GET },
+      { path: 'health/db', method: RequestMethod.GET },
+    ],
+  });
+  app.useGlobalPipes(createAppValidationPipe());
+  app.useGlobalInterceptors(new ApiResponseInterceptor());
+  app.useGlobalFilters(new SafeHttpExceptionFilter());
+}

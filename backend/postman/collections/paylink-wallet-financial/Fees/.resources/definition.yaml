@@ -1,0 +1,4 @@
+$kind: collection
+id: 9cad3666a8faa37536ba5f6b
+name: Fees
+description: "Group 3 (Mohammed) — Dynamic fee & commission configuration endpoints (pending implementation; requests will be added during Fees sprint)."

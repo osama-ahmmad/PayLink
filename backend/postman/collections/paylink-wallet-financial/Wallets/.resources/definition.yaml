@@ -1,0 +1,4 @@
+$kind: collection
+id: b91b5563a82497de6934db0f
+name: Wallets
+description: "Group 3 (Mohammed) — Wallet balance, history & top-up endpoints (pending implementation; requests will be added during Wallets sprint)."
