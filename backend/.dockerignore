@@ -8,3 +8,5 @@ src/generated
 npm-debug.log
 Dockerfile
 .dockerignore
+.postman
+postman

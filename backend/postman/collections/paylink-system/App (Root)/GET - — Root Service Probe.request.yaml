@@ -1,0 +1,26 @@
+$kind: http-request
+name: GET / — Root Service Probe
+description: |-
+  Owning module: AppModule (AppController.getHello).
+  Authentication: Public.
+  Expected behavior: Returns HTTP 200 with body 'Hello World!'. Also used as the Docker Compose container healthcheck.
+url: "{{baseUrl}}/"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Content-Type is text/plain or text/html', function () {
+          const contentType = pm.response.headers.get('Content-Type') || '';
+          pm.expect(contentType).to.include('text/');
+      });
+
+      pm.test('Response body matches AppService.getHello()', function () {
+          pm.expect(pm.response.text()).to.eql('Hello World!');
+      });
+    language: text/javascript
+examples: ./.resources/GET - — Root Service Probe.resources/examples
+order: 1000

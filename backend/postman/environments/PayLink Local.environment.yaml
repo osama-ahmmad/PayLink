@@ -1,0 +1,12 @@
+name: PayLink Local
+values:
+  - key: baseUrl
+    value: http://localhost:3000
+    enabled: true
+  - key: accessToken
+    value: ""
+    type: secret
+    enabled: true
+  - key: idempotencyKey
+    value: ""
+    enabled: true

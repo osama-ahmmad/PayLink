@@ -64,6 +64,34 @@ describe('PrismaModule and PrismaService', () => {
     expect(disconnectSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('delegates atomic operations through runInTransaction to Prisma $transaction', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({
+          isGlobal: true,
+          ignoreEnvFile: true,
+          load: [() => ({ DATABASE_URL: testDatabaseUrl })],
+        }),
+        PrismaModule,
+      ],
+    }).compile();
+
+    const prismaService = moduleRef.get(PrismaService);
+    const txSpy = vi
+      .spyOn(prismaService, '$transaction')
+      .mockImplementation(async (fn: unknown) => {
+        if (typeof fn === 'function') {
+          return (fn as (tx: unknown) => Promise<unknown>)({});
+        }
+        return undefined;
+      });
+
+    const result = await prismaService.runInTransaction(async () => 'committed');
+
+    expect(result).toBe('committed');
+    expect(txSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('fails to initialize when DATABASE_URL is missing', async () => {
     await expect(
       Test.createTestingModule({

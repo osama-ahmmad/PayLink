@@ -8,11 +8,12 @@ reliable payment processing, accurate financial records, and integrations with
 external billers.
 
 > [!IMPORTANT]
-> **Implementation status:** The current backend is a NestJS starter
-> application. Its only API route is `GET /`, which returns `Hello World!`.
-> Wallets, bill payments, authentication, and database access are not
-> implemented yet. The feature descriptions below explain the approved project
-> design; they are not features you can use in the current application.
+> **Implementation status:** The backend foundation is complete and ready for parallel
+> Core Module development on NestJS 12, TypeScript (ESM), and Prisma 7 with PostgreSQL 17.
+> The finalized 25-table Prisma schema, initial PostgreSQL migration, shared validation/error/transaction
+> contracts, 16 organized domain modules (4 ownership groups + supporting), and Postman Native Git
+> collections are in place. Two HTTP endpoints are currently live (`GET /` and `GET /health/db`), while all new business endpoints mount under `/api/v1` with standard success/error envelopes;
+> see [docs/backend/TEAM_START_GUIDE.md](docs/backend/TEAM_START_GUIDE.md) and [docs/backend/API_STANDARDS.md](docs/backend/API_STANDARDS.md) to begin implementing your assigned module.
 
 ## Contents
 
@@ -31,11 +32,11 @@ external billers.
 | Area | Details |
 |---|---|
 | Product | Backend API for digital wallets and utility bill payments |
-| Current backend | Node.js 26, NestJS 12, JavaScript ES modules |
-| Planned data store | PostgreSQL; the current backend is not connected to it |
+| Current backend | Node.js 26, NestJS 12, TypeScript (ESM), Vitest 5 |
+| Data store | PostgreSQL 17 via Prisma 7 (`@prisma/adapter-pg`); live probe at `GET /health/db` |
 | Local development | npm scripts in `backend/` |
-| Container setup | Docker Compose starts the backend and PostgreSQL |
-| Current API | `GET /` returns the plain-text response `Hello World!` |
+| Container setup | Docker Compose starts the backend (`:3000`) and PostgreSQL 17 (`:5433`) |
+| Current API | `GET /` (`Hello World!`) and `GET /health/db` (`{ status, database }`) |
 | Client applications | Mobile, agent, and admin user interfaces are outside the current backend project scope |
 
 ### Designed user roles
@@ -162,40 +163,45 @@ Run these commands from the `backend` directory:
 |---|---|
 | `npm run start` | Start the backend |
 | `npm run start:dev` | Start the backend in watch mode |
-| `npm run build` | Compile the backend to `dist/` |
+| `npm run typecheck` | Run TypeScript type checking (`tsc --noEmit`) |
+| `npm run build` | Generate Prisma Client and compile backend to `dist/` |
 | `npm run start:prod` | Start the compiled backend |
 | `npm run lint` | Lint backend source and tests |
-| `npm test -- --runInBand` | Run unit tests in one process, as CI does |
-| `npm run test:e2e` | Run end-to-end tests |
-| `npm run test:cov` | Run tests and generate coverage |
+| `npm test` | Run Vitest unit tests |
+| `npm run test:e2e` | Run end-to-end tests against PostgreSQL |
+| `npm run test:cov` | Run unit tests with coverage |
+| `npm run db:validate` | Validate `prisma/schema.prisma` |
+| `npm run db:generate` | Generate Prisma Client into `src/generated/prisma/` |
 
-Before opening a pull request, run the build, linter, and relevant tests:
+Before opening a pull request, run the database validation, typecheck, build, linter, and tests:
 
 ```powershell
+npm run db:validate
+npm run typecheck
 npm run build
 npm run lint
-npm test -- --runInBand
+npm test
 npm run test:e2e
 ```
 
-The GitHub Actions workflow runs the build, lint, and unit tests on pushes and
-pull requests targeting `main`. End-to-end tests are available as a local
-command but are not currently part of that workflow.
+The GitHub Actions workflow runs Prisma generation/validation, typecheck, build, lint,
+unit tests, E2E tests against PostgreSQL 17, and Docker build verification.
 
 ## How the backend currently works
 
 The active application lives in `backend/`:
 
-1. `backend/src/main.js` creates the NestJS application and starts the HTTP
-   server.
-2. `backend/src/app.module.js` registers the application controller and
-   service.
-3. `backend/src/app.controller.js` handles `GET /`.
-4. `backend/src/app.service.js` returns the current `Hello World!` response.
-
-There are no wallet, payment, authentication, or database modules in the
-current backend yet. The architecture and requirements documents describe the
-intended design as the team builds those capabilities.
+1. `backend/src/main.ts` creates the NestJS application, enables shutdown hooks, registers `SafeHttpExceptionFilter`, and listens on `PORT` (`3000` by default).
+2. `backend/src/app.module.ts` registers shared infrastructure (`ConfigModule`, `PrismaModule`, `HealthModule`) and 17 domain modules organized under `backend/src/modules/` into four team ownership groups plus a supporting cross-cutting group:
+   - `identity-administration/` (**Shimaa**): `auth`, `users`, `kyc`, `limits`
+   - `biller-management/` (**Ahmed**): `billers`, `bill-inquiries`
+   - `wallet-financial/` (**Mohammed**): `wallets`, `ledger`, `fees`, `reconciliation` *(provisional)*
+   - `payment-processing/` (**Osama**): `payments`, `refunds`, `disputes`
+   - `supporting/` *(ownership pending)*: `audit`, `fraud`, `notifications`, `promotions`
+3. `backend/src/app.controller.ts` handles `GET /` (`Hello World!`).
+4. `backend/src/health/health.controller.ts` handles `GET /health/db` (executes `SELECT 1` via `PrismaService`).
+5. `backend/prisma/schema.prisma` and `backend/prisma/migrations/` define and deploy the finalized 25-table data model (29 enums, 39 FKs, 11 domain `CHECK` constraints).
+6. `backend/postman/` and `backend/.postman/` contain Postman Native Git v3 collections organized by system health and the four team ownership groups.
 
 ## Repository map
 
@@ -246,9 +252,11 @@ descriptions explain what changed and how it was verified.
 - [Payment state machine](docs/design/payment-state-machine.md) — intended
   payment lifecycle.
 - [Database ERD](docs/design/paylink-erd.md) — planned data model.
-- [Class diagrams](docs/design/class_diagram.md) and
-  [updated class diagram](docs/design/class_diagram_v02.md).
+- [Class diagram](docs/design/class_diagram.md).
 - [Bill-payment sequence](docs/design/pay_bill_sequence_diagram.md) and
   [refund sequence](docs/design/refund_sequence_diagram.md).
 - [Design documents](docs/design/) — all system diagrams and design notes.
+- [Database design](docs/database/DATABASE_DESIGN.md), [data dictionary](docs/database/DATA_DICTIONARY.md), and [decision register](docs/database/DECISION_REGISTER.md) — reconciled 25-table schema, referential actions, and open sign-offs.
+- [Team start guide](docs/backend/TEAM_START_GUIDE.md), [API standards](docs/backend/API_STANDARDS.md), [module contracts](docs/backend/MODULE_CONTRACTS.md), [backend architecture](docs/backend/BACKEND_ARCHITECTURE.md), [module catalog](docs/backend/MODULE_CATALOG.md), and [dependency map](docs/backend/MODULE_DEPENDENCY_MAP.md) — module boundaries, shared contracts, ownership matrix, and sprint start guides.
+- [API endpoint inventory](docs/testing/API_ENDPOINT_INVENTORY.md), [Postman Native Git setup](docs/testing/POSTMAN_SETUP.md), and [bug report template](docs/testing/BUG_REPORT_TEMPLATE.md) — API testing workflow on Postman Free + GitHub.
 - [Prompt log](docs/prompt-log.md) — project AI prompts and evaluations.

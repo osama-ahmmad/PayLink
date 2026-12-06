@@ -1,0 +1,9 @@
+$kind: collection
+name: PayLink — Group 3 Wallet & Financial (Mohammed)
+description: "Organizational Postman Native Git collection for Group 3 — Wallet & Financial Management (Owner: Mohammed; modules: wallets, ledger, fees, reconciliation [provisional]). No endpoints are implemented yet; add requests inside each module folder as controllers are implemented."
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+variables:
+  baseUrl: http://localhost:3000

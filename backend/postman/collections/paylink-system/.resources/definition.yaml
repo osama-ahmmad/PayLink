@@ -1,0 +1,5 @@
+$kind: collection
+name: PayLink — System & Health API
+description: "Verified Postman collection covering ONLY the currently implemented PayLink backend HTTP endpoints (AppModule: GET /, HealthModule: GET /health/db). Planned domain endpoints are excluded until implemented (see docs/testing/API_ENDPOINT_INVENTORY.md)."
+variables:
+  baseUrl: http://localhost:3000

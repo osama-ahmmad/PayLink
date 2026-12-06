@@ -1,0 +1,32 @@
+$kind: http-request
+name: GET /nonexistent-route — Negative 404 Not Found
+description: |-
+  Owning module: AppModule (NestJS router + SafeHttpExceptionFilter).
+  Negative test verifying unknown routes return the standard PayLink 404 error envelope without leaking stack traces or connection strings.
+url: "{{baseUrl}}/nonexistent-route"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 404 Not Found', function () {
+          pm.response.to.have.status(404);
+      });
+
+      pm.test('Response uses standard PayLink error envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error).to.be.an('object');
+          pm.expect(body.error.code).to.eql('RESOURCE_NOT_FOUND');
+          pm.expect(body.error.message).to.be.a('string');
+          pm.expect(body.path).to.eql('/nonexistent-route');
+          pm.expect(Date.parse(body.timestamp)).to.not.be.NaN;
+      });
+
+      pm.test('Error response does not leak stack traces or DB URLs', function () {
+          const raw = pm.response.text();
+          pm.expect(raw).to.not.include('postgresql://');
+          pm.expect(raw).to.not.include('at ');
+      });
+    language: text/javascript
+examples: ./.resources/GET -nonexistent-route — Negative 404 Not Found.resources/examples
+order: 2000

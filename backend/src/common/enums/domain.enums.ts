@@ -1,0 +1,36 @@
+/**
+ * Single source of truth for all PostgreSQL / Prisma domain enums (APR-02, DEC-02).
+ * Re-exported directly from the generated Prisma Client so domain modules, DTOs,
+ * guards, and PostgreSQL schema never drift.
+ */
+export {
+  AccountStatus,
+  ActorType,
+  ApprovalStatus,
+  BalanceBucket,
+  BillerCancellationStatus,
+  BillerProtocol,
+  BillerStatus,
+  BillInquiryStatus,
+  CallbackProcessingStatus,
+  DisputeStatus,
+  EntrySide,
+  FeeType,
+  JournalStatus,
+  JournalTransactionType,
+  KycStatus,
+  KycSubmissionStatus,
+  LedgerAccountType,
+  NotificationChannel,
+  NotificationStatus,
+  OutboxEventStatus,
+  PaymentStatus,
+  ReconciliationMatchResult,
+  ReconciliationReportStatus,
+  RefundStatus,
+  SettlementFileStatus,
+  UserRole,
+  VerificationTier,
+  WalletFundingStatus,
+  WalletFundingType,
+} from '../../generated/prisma/enums.js';

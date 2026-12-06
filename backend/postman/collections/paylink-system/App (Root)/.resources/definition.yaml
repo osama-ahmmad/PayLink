@@ -1,0 +1,3 @@
+$kind: collection
+description: Implemented root endpoint owned by AppModule (backend/src/app.controller.ts).
+order: 1000

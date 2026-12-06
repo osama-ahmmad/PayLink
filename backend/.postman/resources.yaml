@@ -1,0 +1,9 @@
+localResources:
+  collections:
+    - ../postman/collections/paylink-system
+    - ../postman/collections/paylink-identity-administration
+    - ../postman/collections/paylink-biller-management
+    - ../postman/collections/paylink-wallet-financial
+    - ../postman/collections/paylink-payment-processing
+workspace:
+  id: ''

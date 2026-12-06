@@ -6,6 +6,10 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/prisma/client.js';
+import type {
+  FinancialTransactionOptions,
+  PrismaTransactionClient,
+} from './prisma.types.js';
 
 @Injectable()
 export class PrismaService
@@ -34,5 +38,20 @@ export class PrismaService
 
   async checkHealth(): Promise<void> {
     await this.$queryRaw`SELECT 1`;
+  }
+
+  /**
+   * Executes a multi-step financial or domain operation atomically within a
+   * single PostgreSQL ACID transaction (BR-FIN-02, BR-FIN-03, NFR-CORR-01).
+   */
+  runInTransaction<T>(
+    operation: (tx: PrismaTransactionClient) => Promise<T>,
+    options?: FinancialTransactionOptions,
+  ): Promise<T> {
+    return this.$transaction(operation, {
+      maxWait: options?.maxWaitMs ?? 5_000,
+      timeout: options?.timeoutMs ?? 15_000,
+      isolationLevel: options?.isolationLevel,
+    });
   }
 }
