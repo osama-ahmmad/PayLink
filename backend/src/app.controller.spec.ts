@@ -3,7 +3,7 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 
 describe('AppController', () => {
-  let appController;
+  let appController: AppController;
 
   beforeEach(async () => {
     const app = await Test.createTestingModule({
@@ -11,7 +11,7 @@ describe('AppController', () => {
       providers: [AppService],
     }).compile();
 
-    appController = app.get(AppController);
+    appController = app.get<AppController>(AppController);
   });
 
   describe('root', () => {

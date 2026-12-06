@@ -1,36 +1,24 @@
 import js from '@eslint/js';
-import babelParser from '@babel/eslint-parser';
 import globals from 'globals';
+import tseslint from 'typescript-eslint';
 
-export default [
+export default tseslint.config(
   {
     ignores: ['node_modules/**', 'dist/**', 'coverage/**'],
   },
-
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
   {
-    files: ['src/**/*.js', 'test/**/*.js'],
-
+    files: ['src/**/*.ts', 'test/**/*.ts'],
     languageOptions: {
-      parser: babelParser,
-
-      parserOptions: {
-        requireConfigFile: true,
-
-        babelOptions: {
-          configFile: './.babelrc',
-        },
-      },
-
       globals: {
         ...globals.node,
-        ...globals.jest,
+        ...globals.vitest,
       },
     },
-
     rules: {
-      ...js.configs.recommended.rules,
-
-      'no-unused-vars': [
+      'no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': [
         'warn',
         {
           argsIgnorePattern: '^_',
@@ -39,4 +27,4 @@ export default [
       ],
     },
   },
-];
+);

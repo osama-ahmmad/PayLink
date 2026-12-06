@@ -40,8 +40,17 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Type Check
+        run: npm run typecheck
+
       - name: Lint
         run: npm run lint
 
       - name: Test
-        run: npm test -- --runInBand
+        run: npm test
+
+      - name: E2E tests
+        run: npm run test:e2e
+
+      - name: Verify Docker build
+        run: docker build -t paylink-backend:ci .
