@@ -130,9 +130,13 @@ describe('KycService', () => {
       { kycStatus: KycStatus.PENDING_REVIEW },
       tx,
     );
-    // Ensure raw documentReference is NOT leaked in audit afterState
+    // Ensure raw documentReference is NOT leaked in audit payload or afterState
     const auditInput = auditService.record.mock.calls[0][0];
-    expect(JSON.stringify(auditInput)).not.toContain('kyc/ref/2026/001');
+    const serializedAuditInput = JSON.stringify(auditInput, (_key, value) =>
+      typeof value === 'bigint' ? value.toString() : value,
+    );
+    expect(serializedAuditInput).not.toContain('kyc/ref/2026/001');
+    expect(auditInput.afterState).not.toHaveProperty('documentReference');
   });
 
   it('rejects duplicate pending submission or already-verified account with 409 CONFLICT', async () => {
