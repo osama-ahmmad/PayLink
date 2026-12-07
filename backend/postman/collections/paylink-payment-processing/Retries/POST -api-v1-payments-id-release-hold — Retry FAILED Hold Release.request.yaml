@@ -1,0 +1,31 @@
+$kind: http-request
+name: POST /api/v1/payments/:id/release-hold — Retry Hold Release for FAILED Payment (Support/Admin)
+description: |-
+  Owning module: PaymentsModule (PaymentsController.retryFailedHoldRelease -> PaymentsService.retryFailedHoldRelease).
+  Requirements: FR-12, UC-04 Exception Flow 4a.
+  Authentication: Bearer token with SUPPORT or ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/payments/{{paymentId}}/release-hold"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK (FAILED -> REFUNDED) or 409 Conflict (non-FAILED)', function () {
+          pm.expect(pm.response.code).to.be.oneOf([200, 409]);
+      });
+
+      pm.test('Envelope matches PayLink standard', function () {
+          const body = pm.response.json();
+          if (pm.response.code === 200) {
+              pm.expect(body.success).to.eql(true);
+              pm.expect(body.data.status).to.eql('REFUNDED');
+          } else {
+              pm.expect(body.success).to.eql(false);
+              pm.expect(body.error.code).to.eql('INVALID_STATE_TRANSITION');
+          }
+      });
+    language: text/javascript
+order: 3000

@@ -1,0 +1,43 @@
+$kind: http-request
+name: POST /api/v1/refunds — Execute Completed-Payment Refund (Support/Admin)
+description: |-
+  Owning module: RefundsModule (RefundsController.executeCompletedPaymentRefund -> RefundsService.executeCompletedPaymentRefund).
+  Requirements: FR-27, BR-REF-01, AMB-01, UC-06.
+  Financial rule: Refunds billAmount ONLY; service fees and agent commissions are retained, and original Payment.status remains COMPLETED.
+  Authentication: Bearer token with SUPPORT or ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/refunds"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "paymentId": "{{paymentId}}",
+      "reason": "Support-approved completed bill payment refund"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 201 Created', function () {
+          pm.response.to.have.status(201);
+      });
+
+      pm.test('Creates COMPLETED bill-only RefundTransaction', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.be.a('string');
+          pm.expect(body.data.status).to.eql('COMPLETED');
+          pm.expect(body.data.refundAmount).to.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.retainedServiceFee).to.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.retainedAgentCommission).to.match(/^\d+\.\d{2}$/);
+
+          pm.collectionVariables.set('refundId', body.data.id);
+      });
+    language: text/javascript
+order: 1000

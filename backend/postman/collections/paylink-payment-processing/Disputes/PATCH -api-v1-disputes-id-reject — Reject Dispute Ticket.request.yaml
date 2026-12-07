@@ -1,0 +1,37 @@
+$kind: http-request
+name: PATCH /api/v1/disputes/:id/reject — Reject Dispute Ticket (Support/Admin)
+description: |-
+  Owning module: DisputesModule (DisputesController.rejectDispute -> DisputesService.rejectDispute).
+  Requirements: FR-27, UC-06 Alt Flow 4a, APR-04, DEC-11.
+  Zero RefundTransaction and zero ledger movements on rejection.
+  Authentication: Bearer token with SUPPORT or ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/disputes/{{disputeId}}/reject"
+method: PATCH
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "notes": "Biller confirmed utility account belongs to customer; dispute rejected"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Dispute becomes REJECTED with null refundTransaction', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.status).to.eql('REJECTED');
+          pm.expect(body.data.refundTransaction).to.eql(null);
+      });
+    language: text/javascript
+order: 6000

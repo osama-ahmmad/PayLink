@@ -1,4 +1,4 @@
 $kind: collection
 id: 9be0f60a1d0bd06b4dab9162
 name: Refunds
-description: "Group 4 (Osama) — Completed-payment refund endpoints (pending implementation; requests will be added during Refunds sprint)."
+description: "Group 4 (Osama) — Completed-payment bill-only refund endpoints (FR-27, BR-REF-01, AMB-01)."

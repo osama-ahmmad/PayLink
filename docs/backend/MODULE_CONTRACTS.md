@@ -61,9 +61,9 @@ Reconciliation (provisional in Group 3: reconciliation → billers, payments, au
 | `wallets` | `WalletsService` | `getWalletBalanceForUser`, `topUpBySimulatedCard`, `topUpByAgentCash` | `payments` |
 | `fees` | `FeesService`, `FeeStrategy` port | `calculateFeeBreakdown(billerId, billAmount, isAgentAssisted)`, `upsertFeeConfiguration` | `bill-inquiries`, `payments` |
 | `reconciliation` | `ReconciliationService` | `ingestAndReconcile(dto)`, `getReportByDate(date)` | Support/Admin APIs & nightly scheduler |
-| `payments` | `PaymentsService`, `PaymentStateMachine` | `initiatePayment`, `findByReference`, `processBillerCallback`, `requeryUnknownPayment`, `assertTransition` | `refunds`, `disputes`, `reconciliation` |
-| `refunds` | `RefundsService` | `executeCompletedPaymentRefund(approver, dto)` | `disputes` |
-| `disputes` | `DisputesService` | `openDispute`, `approveDispute`, `rejectDispute` | Customer & Support APIs |
+| `payments` | `PaymentsService`, `PaymentStateMachine`, `PAYMENT_FINANCIAL_GATEWAY`, `PAYMENT_BILLER_GATEWAY` | `initiatePayment`, `approveAgentPaymentOtp`, `findByReference`, `findByIdForRequester`, `findPaymentForInternalWorkflow`, `getPaymentStateHistory`, `listPayments`, `processBillerCallback`, `requeryUnknownPayment`, `processDueUnknownRetries`, `retryFailedHoldRelease`, `assertTransition` | `refunds`, `disputes`, `reconciliation` |
+| `refunds` | `RefundsService` | `executeCompletedPaymentRefund(approver, dto, ip?)`, `listRefunds(query, requester)`, `getRefundByIdForRequester(id, requester)` | `disputes` |
+| `disputes` | `DisputesService` | `openDispute`, `listMyDisputes`, `listDisputes`, `getDisputeByIdForRequester`, `approveDispute`, `rejectDispute` | Customer & Support APIs |
 | `audit` | `AuditService` | `record(input, tx?)`, `findByEntity(type, id)` | All domain modules |
 | `fraud` | `FraudService` | `evaluatePaymentEligibility(userId, billAmount)`, `evaluateVelocityWindow(userId)` | `payments` |
 | `notifications` | `NotificationsService`, `NotificationAdapter` port | `enqueueNotification(payload, tx?)`, `processPendingRetries()` | `wallets`, `payments`, `refunds`, `disputes`, `reconciliation` |

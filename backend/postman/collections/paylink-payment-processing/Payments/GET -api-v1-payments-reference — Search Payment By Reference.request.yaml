@@ -1,0 +1,21 @@
+$kind: http-request
+name: GET /api/v1/payments/reference/:paymentReference — Search Payment By Reference
+description: |-
+  Owning module: PaymentsModule (PaymentsController.getByReference -> PaymentsService.findByReferenceForRequester).
+  Requirements: FR-20, US-25, UC-12.
+url: "{{baseUrl}}/api/v1/payments/reference/{{paymentReference}}"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returned payment matches requested paymentReference', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.paymentReference).to.eql(pm.collectionVariables.get('paymentReference'));
+      });
+    language: text/javascript
+order: 7000

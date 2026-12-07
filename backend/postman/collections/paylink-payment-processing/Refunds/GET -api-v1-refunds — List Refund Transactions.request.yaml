@@ -1,0 +1,23 @@
+$kind: http-request
+name: GET /api/v1/refunds — List Refund Transactions
+description: |-
+  Owning module: RefundsModule (RefundsController.listRefunds -> RefundsService.listRefunds).
+  Requirements: FR-27, UC-06, UC-12.
+  Customers/Agents view refunds for their own payments; Support/Admin can list all refunds.
+url: "{{baseUrl}}/api/v1/refunds?page=1&limit=20"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Response follows paginated PayLink envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data).to.be.an('array');
+          pm.expect(body.meta).to.be.an('object');
+      });
+    language: text/javascript
+order: 2000

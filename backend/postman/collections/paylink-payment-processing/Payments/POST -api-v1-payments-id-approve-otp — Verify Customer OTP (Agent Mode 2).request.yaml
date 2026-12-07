@@ -1,0 +1,32 @@
+$kind: http-request
+name: POST /api/v1/payments/:id/approve-otp — Verify Customer OTP (Agent Mode 2)
+description: |-
+  Owning module: PaymentsModule (PaymentsController.approveAgentPaymentOtp -> PaymentsService.approveAgentPaymentOtp).
+  Requirements: FR-17, UC-02 Mode 2 (Assisted Customer Wallet Debit with OTP).
+  Authentication: Bearer token with AGENT role (`{{accessToken}}`).
+  Prerequisites: Supply the 6-digit OTP received by the customer in your local Current Value only; never commit real OTPs.
+url: "{{baseUrl}}/api/v1/payments/{{paymentId}}/approve-otp"
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "otp": "123456"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK or 202 Accepted', function () {
+          pm.expect(pm.response.code).to.be.oneOf([200, 202]);
+      });
+
+      pm.test('Payment transitions out of INITIATED after OTP verification', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.status).to.be.oneOf(['COMPLETED', 'SENT_TO_BILLER', 'UNKNOWN', 'REFUNDED']);
+      });
+    language: text/javascript
+order: 4000

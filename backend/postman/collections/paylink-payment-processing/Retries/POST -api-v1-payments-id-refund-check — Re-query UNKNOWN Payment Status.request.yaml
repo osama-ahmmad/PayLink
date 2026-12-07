@@ -1,0 +1,31 @@
+$kind: http-request
+name: POST /api/v1/payments/:id/refund-check — Re-query UNKNOWN Payment Status (Support/Admin)
+description: |-
+  Owning module: PaymentsModule (PaymentsController.requeryUnknownPayment -> PaymentsService.requeryUnknownPayment).
+  Requirements: FR-13, BR-BIL-02, UC-05, docs/design/refund_sequence_diagram.md.
+  Authentication: Bearer token with SUPPORT or ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/payments/{{paymentId}}/refund-check"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK (UNKNOWN re-queried) or 409 Conflict (non-UNKNOWN)', function () {
+          pm.expect(pm.response.code).to.be.oneOf([200, 409]);
+      });
+
+      pm.test('Envelope matches PayLink standard', function () {
+          const body = pm.response.json();
+          if (pm.response.code === 200) {
+              pm.expect(body.success).to.eql(true);
+              pm.expect(body.data.status).to.be.oneOf(['UNKNOWN', 'COMPLETED', 'FAILED', 'REFUNDED']);
+          } else {
+              pm.expect(body.success).to.eql(false);
+              pm.expect(body.error.code).to.eql('INVALID_STATE_TRANSITION');
+          }
+      });
+    language: text/javascript
+order: 1000

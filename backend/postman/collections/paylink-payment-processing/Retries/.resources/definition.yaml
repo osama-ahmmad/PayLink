@@ -1,0 +1,4 @@
+$kind: collection
+id: 3a7c8b4e91f24d1aa8b10002
+name: Retries
+description: "Group 4 (Osama) — UNKNOWN payment status re-query (1m/5m/15m schedule), batch retry processing, and FAILED hold-release recovery (FR-13, BR-BIL-02, UC-04, UC-05)."

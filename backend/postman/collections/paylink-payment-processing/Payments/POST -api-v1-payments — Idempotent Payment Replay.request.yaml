@@ -1,0 +1,38 @@
+$kind: http-request
+name: POST /api/v1/payments — Idempotent Payment Replay
+description: |-
+  Owning module: PaymentsModule (PaymentsController.initiatePayment -> PaymentsService.initiatePayment).
+  Requirements: FR-10, US-14, BR-PAY-03.
+  Re-submits the exact same `Idempotency-Key` and request payload to verify strict idempotency replay with zero duplicate charges.
+url: "{{baseUrl}}/api/v1/payments"
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+  - key: Idempotency-Key
+    value: "{{idempotencyKey}}"
+body:
+  type: json
+  content: |-
+    {
+      "billerId": "{{billerId}}",
+      "billReference": "MTR-2026-0001",
+      "billAmount": "350.00"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK or 202 Accepted', function () {
+          pm.expect(pm.response.code).to.be.oneOf([200, 202]);
+      });
+
+      pm.test('Returns original payment as an idempotent replay', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.idempotentReplay).to.eql(true);
+          if (pm.collectionVariables.get('paymentId')) {
+              pm.expect(body.data.id).to.eql(pm.collectionVariables.get('paymentId'));
+          }
+      });
+    language: text/javascript
+order: 2000

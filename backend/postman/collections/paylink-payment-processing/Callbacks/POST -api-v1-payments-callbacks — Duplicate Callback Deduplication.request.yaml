@@ -1,0 +1,41 @@
+$kind: http-request
+name: POST /api/v1/payments/callbacks/:billerCode — Duplicate Callback Deduplication
+description: |-
+  Owning module: PaymentsModule (PaymentsController.receiveBillerCallback -> PaymentsService.processBillerCallback).
+  Requirements: FR-14, US-19, BR-BIL-04.
+  Re-sends the same `externalEventId` to verify `DUPLICATE_IGNORED` without double settlement.
+url: "{{baseUrl}}/api/v1/payments/callbacks/{{billerCode}}"
+method: POST
+auth:
+  type: noauth
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "externalEventId": "evt-postman-0001",
+      "externalTransactionReference": "{{externalTransactionReference}}",
+      "eventType": "success",
+      "payload": {
+        "billAmount": "350.00"
+      },
+      "signatureValid": true
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Duplicate delivery returns DUPLICATE_IGNORED', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.acknowledged).to.eql(true);
+          pm.expect(body.data.duplicate).to.eql(true);
+          pm.expect(body.data.processingStatus).to.eql('DUPLICATE_IGNORED');
+      });
+    language: text/javascript
+order: 2000

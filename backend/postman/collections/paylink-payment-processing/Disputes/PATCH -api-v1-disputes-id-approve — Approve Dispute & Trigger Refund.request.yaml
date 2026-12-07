@@ -1,0 +1,38 @@
+$kind: http-request
+name: PATCH /api/v1/disputes/:id/approve — Approve Dispute & Issue Bill-Only Refund (Support/Admin)
+description: |-
+  Owning module: DisputesModule (DisputesController.approveDispute -> DisputesService.approveDispute -> RefundsService.executeCompletedPaymentRefund).
+  Requirements: FR-27, UC-06, APR-04, AMB-01, BR-REF-01, DEC-11.
+  Authentication: Bearer token with SUPPORT or ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/disputes/{{disputeId}}/approve"
+method: PATCH
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "notes": "Verified wrong meter number with utility provider; approving bill-amount refund"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Dispute becomes APPROVED with linked COMPLETED bill-only RefundTransaction', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.status).to.eql('APPROVED');
+          pm.expect(body.data.refundTransaction).to.be.an('object');
+          pm.expect(body.data.refundTransaction.status).to.eql('COMPLETED');
+          pm.collectionVariables.set('refundId', body.data.refundTransaction.id);
+      });
+    language: text/javascript
+order: 5000

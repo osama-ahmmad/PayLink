@@ -1,0 +1,4 @@
+$kind: collection
+id: 3a7c8b4e91f24d1aa8b10001
+name: Callbacks
+description: "Group 4 (Osama) — Asynchronous biller webhook callback ingestion, signature verification, and deduplication (FR-14, BR-BIL-04)."
