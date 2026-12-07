@@ -1,0 +1,62 @@
+$kind: http-request
+name: POST /api/v1/billers — Create Biller With Service Schemas (Admin)
+description: |-
+  Owning module: BillersModule (BillersController.createBiller -> BillersService.createBiller).
+  Requirements: FR-06, US-08, UC-10.
+  Authentication: Bearer token with ADMIN role (`{{adminAccessToken}}`).
+  Uses explicit MOCK adapter mode for local verification without external sandbox credentials.
+url: "{{baseUrl}}/api/v1/billers"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "code": "ELECTROCO",
+      "name": "ElectroCo Electricity",
+      "category": "Electricity",
+      "protocol": "REST_SYNC",
+      "status": "ACTIVE",
+      "endpointConfig": {
+        "mode": "MOCK",
+        "mockOutstandingAmount": "350.00",
+        "timeoutMs": 10000
+      },
+      "serviceSchemas": [
+        {
+          "fieldName": "meter_number",
+          "fieldLabel": "Electricity Meter Number",
+          "fieldType": "string",
+          "isRequired": true,
+          "validationRegex": "^[0-9]{8,12}$"
+        }
+      ]
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 201 Created', function () {
+          pm.response.to.have.status(201);
+      });
+
+      pm.test('Returns standard success envelope with string BigInt ID and service schemas', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.be.a('string').and.match(/^[1-9]\d*$/);
+          pm.expect(body.data.code).to.eql('ELECTROCO');
+          pm.expect(body.data.status).to.eql('ACTIVE');
+          pm.expect(body.data.protocol).to.eql('REST_SYNC');
+          pm.expect(body.data.serviceSchemas).to.be.an('array').with.lengthOf(1);
+          pm.expect(body.data.serviceSchemas[0].billerId).to.eql(body.data.id);
+
+          pm.collectionVariables.set('billerId', body.data.id);
+          pm.collectionVariables.set('billerCode', body.data.code);
+      });
+    language: text/javascript
+order: 1000

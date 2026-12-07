@@ -1,0 +1,22 @@
+$kind: http-request
+name: GET /api/v1/billers/:id — Get Biller By ID
+description: |-
+  Owning module: BillersModule (BillersController.getBillerById).
+  Requirements: FR-06, FR-07, US-10.
+url: "{{baseUrl}}/api/v1/billers/{{billerId}}"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns biller detail with service schemas', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.eql(pm.collectionVariables.get('billerId'));
+          pm.expect(body.data.serviceSchemas).to.be.an('array');
+      });
+    language: text/javascript
+order: 5000

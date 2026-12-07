@@ -45,8 +45,8 @@
 
 | Module | Path (`backend/src/...`) | Primary Prisma Models | Traceable Requirements | DTOs / Interfaces / Policies | Dependencies | Planned Authorization | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **billers** | `modules/biller-management/billers/` | `Biller`, `BillerServiceSchema` | `FR-06`, `FR-07`, `FR-15`, `US-08..10`, `UC-10` | `CreateBillerDto`, `BillerAdapter` port | `PrismaModule`, `AuditModule` | `CUSTOMER`/`AGENT` (catalog read); `ADMIN` (manage) | Foundation Ready |
-| **bill-inquiries** | `modules/biller-management/bill-inquiries/` | `BillInquiry` | `FR-08`, `US-11`, `US-12`, `APR-07` | `CreateBillInquiryDto` | `PrismaModule`, `BillersModule`, `FeesModule` | `CUSTOMER`, `AGENT` | Foundation Ready |
+| **billers** | `modules/biller-management/billers/` | `Biller`, `BillerServiceSchema` | `FR-06`, `FR-07`, `FR-15`, `US-08..10`, `UC-10`, `BR-BIL-01`, `BR-BIL-03` | `CreateBillerDto`, `UpdateBillerDto`, `UpdateBillerStatusDto`, `UpdateBillerServiceSchemasDto`, `ListBillersQueryDto`, `BillerSchemaValidationService`, `BillerAdapter` port + `ElectroCoAdapter`, `AquaCoAdapter`, `TopUpNetAdapter`, `NetCoAdapter`, `BillerAdapterFactory` | `PrismaModule`, `AuditModule` | `CUSTOMER`/`AGENT`/`SUPPORT` (active catalog & schema read); `ADMIN` (create/update/status/schemas & full listing) | **Implemented** |
+| **bill-inquiries** | `modules/biller-management/bill-inquiries/` | `BillInquiry` | `FR-08`, `US-11`, `US-12`, `APR-07`, `UC-01`, `UC-02` | `CreateBillInquiryDto`, `ListBillInquiriesQueryDto`, `BillInquiryResponseDto`, `PaymentInquiryContextDto` (`validateInquiryForPayment`, `markInquiryConsumed`) | `PrismaModule`, `BillersModule`, `FeesModule` | `CUSTOMER`, `AGENT` (create & list own); Owner or `SUPPORT`/`ADMIN` (read by ID/reference) | **Implemented** |
 
 ---
 
@@ -95,7 +95,7 @@
 
 ## 3. Team Ownership & API Testing Matrix
 
-> `app` (`GET /`), `health` (`GET /health/db`), **Group 1 — Identity & Administration** (`auth`, `users`, `kyc`, `limits`), and **Group 4 — Payment Processing** (`payments`, `refunds`, `disputes` under `/api/v1/...`) have implemented HTTP endpoints and Postman collections. API tester assignments remain **Unassigned** until confirmed by the team.
+> `app` (`GET /`), `health` (`GET /health/db`), **Group 1 — Identity & Administration** (`auth`, `users`, `kyc`, `limits`), **Group 2 — Biller Management** (`billers`, `bill-inquiries`), and **Group 4 — Payment Processing** (`payments`, `refunds`, `disputes`) under `/api/v1/...` have implemented HTTP endpoints and Postman collections. API tester assignments remain **Unassigned** until confirmed by the team.
 
 | Group | Module | Backend Owner | API Tester | Postman Collection Path | Implementation Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -105,8 +105,8 @@
 | Group 1 — Identity & Admin | `users` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Users/` | **Implemented & Tested** |
 | Group 1 — Identity & Admin | `kyc` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/KYC/` | **Implemented & Tested** |
 | Group 1 — Identity & Admin | `limits` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Admin Limits/` | **Implemented & Tested** |
-| Group 2 — Biller Management | `billers` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Billers/` *(folders ready; endpoints planned)* | Ready for Sprint |
-| Group 2 — Biller Management | `bill-inquiries` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Bill Inquiries/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 2 — Biller Management | `billers` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Billers/` & `Service Schemas/` | **Implemented** |
+| Group 2 — Biller Management | `bill-inquiries` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Bill Inquiries/` | **Implemented** |
 | Group 3 — Wallet & Financial | `wallets` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Wallets/` *(folders ready; endpoints planned)* | Ready for Sprint |
 | Group 3 — Wallet & Financial | `ledger` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Ledger/` *(folders ready; endpoints planned)* | Ready for Sprint |
 | Group 3 — Wallet & Financial | `fees` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Fees/` *(folders ready; endpoints planned)* | Ready for Sprint |
