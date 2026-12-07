@@ -51,10 +51,10 @@ Reconciliation (provisional in Group 3: reconciliation → billers, payments, au
 
 | Module | Exported Service / Token | Key Cross-Module Contracts Provided | Consumed By |
 | :--- | :--- | :--- | :--- |
-| `auth` | `AuthService`, `TOKEN_VERIFIER` | `authenticate(dto)`, `verifyAccessToken(token): Promise<AuthenticatedUser>` | All protected controllers (`BearerAuthGuard`) |
-| `users` | `UsersService` | `registerCustomer`, `findById`, `findByPhoneNumber`, `updateVerificationTier`, `setManualBlock` | `auth`, `kyc`, `wallets`, `fraud`, `payments` |
-| `kyc` | `KycService` | `submitDocuments`, `reviewSubmission` (`assertKycReviewerInvariant`) | Identity APIs |
-| `limits` | `LimitsService` | `getTierLimit(tier)`, `listAllTierLimits()`, `updateTierLimit(dto, actorId, tx?)` | `fraud` (and Admin APIs) |
+| `auth` | `AuthService`, `TOKEN_VERIFIER` | `authenticate(dto): Promise<AuthLoginResult>`, `verifyAccessToken(token): Promise<AuthenticatedUser>` | Global `APP_GUARD` (`BearerAuthGuard`) & all protected controllers |
+| `users` | `UsersService` | `registerCustomer`, `createUserByAdmin`, `findById`, `findByPhoneNumber`, `getProfileById`, `getUserByIdForRequester`, `updateOwnProfile`, `listUsers`, `updateUserRole`, `updateKycState`, `updateVerificationTier`, `setManualBlock`, `deactivateUser`, `toUserReference`, `findCredentialsByPhoneNumber` *(auth-only)* | `auth`, `kyc`, `wallets`, `fraud`, `payments` |
+| `kyc` | `KycService` | `submitDocuments`, `listMySubmissions`, `listSubmissions`, `getSubmissionByIdForRequester`, `reviewSubmission` (`assertKycReviewerInvariant`) | Identity APIs |
+| `limits` | `LimitsService` | `getTierLimit(tier, tx?)`, `listAllTierLimits()`, `updateTierLimit(dto, actorId, tx?, ip?)`, `assertPaymentWithinLimits(input, tx?)` | `fraud`, `wallets`, `payments`, and Admin APIs |
 | `billers` | `BillersService`, `BillerAdapter` port | `listActiveBillers`, `findByCode`, `createBiller`, `updateBillerStatus`, adapter port (`inquireBill`, `executePayment`, `queryPaymentStatus`, `notifyCancellation`) | `bill-inquiries`, `promotions`, `fees`, `payments`, `refunds`, `reconciliation` |
 | `bill-inquiries` | `BillInquiriesService` | `inquireBill(requester, dto)`, `findByReference(ref)` | `payments` |
 | `ledger` | `LedgerService` | `postBalancedJournal(input, tx?)`, `computeWalletBalance(walletId, tx?)`, `getDailyOperationalTotals(date)` | `wallets`, `payments`, `refunds` |

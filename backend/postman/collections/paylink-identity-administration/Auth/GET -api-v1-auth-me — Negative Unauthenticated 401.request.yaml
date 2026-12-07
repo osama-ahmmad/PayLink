@@ -1,0 +1,24 @@
+$kind: http-request
+name: GET /api/v1/auth/me — Negative Unauthenticated 401
+description: |-
+  Owning module: AuthModule + BearerAuthGuard.
+  Negative test verifying protected routes reject missing Authorization headers with HTTP 401.
+url: "{{baseUrl}}/api/v1/auth/me"
+method: GET
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 401 Unauthorized', function () {
+          pm.response.to.have.status(401);
+      });
+
+      pm.test('Response uses standard PayLink error envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.code).to.eql('UNAUTHORIZED');
+          pm.expect(body.path).to.eql('/api/v1/auth/me');
+      });
+    language: text/javascript
+order: 4000

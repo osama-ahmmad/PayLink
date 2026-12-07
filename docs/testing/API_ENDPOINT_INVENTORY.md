@@ -15,9 +15,11 @@
 
 ---
 
-## 1. Implemented Endpoints (2 Live Routes)
+## 1. Implemented Endpoints (21 Live Routes)
 
-### 1.1 Root Service Probe
+### 1.1 Infrastructure Probes (2 Routes — Outside `/api/v1`)
+
+#### Root Service Probe
 - **Module:** `app` (`AppModule`)
 - **Status:** **Implemented**
 - **HTTP Method & Effective URL:** `GET /` (local: `http://localhost:3000/`)
@@ -72,6 +74,37 @@
   - Unit Test: `backend/src/health/health.controller.spec.ts`
   - E2E Test: `backend/test/app.e2e-spec.ts`
 
+### 1.3 Group 1 — Identity & Administration (19 Routes — Owner: Shimaa)
+
+All routes below mount under `/api/v1`, return the standard `{ success: true, data, meta? }` envelope (and `{ success: false, error: { code, message, details? }, timestamp, path }` on errors), serialize `BigInt` IDs and `DECIMAL(18, 2)` money values as strings, and serialize timestamps as ISO-8601 UTC. Covered by unit tests (`*.spec.ts`), E2E tests (`backend/test/identity-admin.e2e-spec.ts`), and Postman Native Git collection (`backend/postman/collections/paylink-identity-administration/`).
+
+| Module | Method & Route | Auth / Roles | Request DTO / Params | Success Status | Key Error Statuses | Requirements |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `auth` | `POST /api/v1/auth/login` | Public (`@Public()`) | `LoginCredentialsDto` | `200 OK` | `400`, `401`, `403` (deactivated) | `ASM-07`, `AMB-06`, `NFR-SEC-01` |
+| `auth` | `GET /api/v1/auth/me` | Bearer (any active role) | — | `200 OK` | `401` | `ASM-07`, `NFR-SEC-01` |
+| `users` | `POST /api/v1/users/register` | Public (`@Public()`) | `RegisterCustomerDto` | `201 Created` | `400`, `409` (duplicate phone/email) | `FR-01`, `US-01`, `UC-08` |
+| `users` | `GET /api/v1/users/me` | Bearer (any active role) | — | `200 OK` | `401`, `404` | `FR-01`, `NFR-SEC-01` |
+| `users` | `PATCH /api/v1/users/me` | Bearer (any active role) | `UpdateOwnProfileDto` | `200 OK` | `400`, `401`, `403`, `409` | `NFR-SEC-01` |
+| `users` | `GET /api/v1/users` | Bearer (`ADMIN`, `SUPPORT`) | `ListUsersQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `STK-03`, `STK-04` |
+| `users` | `POST /api/v1/users` | Bearer (`ADMIN`) | `CreateUserByAdminDto` | `201 Created` | `400`, `401`, `403`, `409` | `STK-04` |
+| `users` | `GET /api/v1/users/:id` | Bearer (owner or `ADMIN`/`SUPPORT`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `STK-03`, `STK-04`, `NFR-SEC-01` |
+| `users` | `PATCH /api/v1/users/:id/role` | Bearer (`ADMIN`) | `:id`, `UpdateUserRoleDto` | `200 OK` | `400`, `401`, `403`, `404`, `409` | `STK-04`, `FR-25` |
+| `users` | `PATCH /api/v1/users/:id/block` | Bearer (`SUPPORT`, `ADMIN`) | `:id`, `UpdateAccountBlockDto` | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-21`, `US-29`, `FR-25` |
+| `users` | `DELETE /api/v1/users/:id` | Bearer (`ADMIN`) | `:id`, `DeactivateUserDto` | `200 OK` *(soft-delete)* | `400`, `401`, `403`, `404`, `409` | `APR-03`, `DEC-07`, `FR-25` |
+| `kyc` | `POST /api/v1/kyc-submissions` | Bearer (`CUSTOMER`) | `SubmitKycDto` | `201 Created` | `400`, `401`, `403`, `409` | `FR-02`, `US-02`, `ASM-06`, `APR-09` |
+| `kyc` | `GET /api/v1/kyc-submissions/me` | Bearer (`CUSTOMER`) | `PaginationQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-02`, `US-02` |
+| `kyc` | `GET /api/v1/kyc-submissions` | Bearer (`ADMIN`) | `ListKycSubmissionsQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-02`, `US-03`, `APR-09` |
+| `kyc` | `GET /api/v1/kyc-submissions/:id` | Bearer (`CUSTOMER` owner or `ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-02`, `APR-09` |
+| `kyc` | `PATCH /api/v1/kyc-submissions/:id/review` | Bearer (`ADMIN` — see `DEC-11`) | `:id`, `ReviewKycSubmissionDto` | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-02`, `US-03`, `APR-09`, `DEC-11` |
+| `limits` | `GET /api/v1/limits` | Bearer (`ADMIN`) | — | `200 OK` | `401`, `403` | `FR-18`, `FR-24`, `DEC-03` |
+| `limits` | `GET /api/v1/limits/:tier` | Bearer (`ADMIN`) | `:tier` (`BASIC` \| `VERIFIED`) | `200 OK` | `400`, `401`, `403` | `FR-18`, `FR-24`, `DEC-03` |
+| `limits` | `PUT /api/v1/limits` | Bearer (`ADMIN`) | `UpdateLimitConfigurationDto` | `200 OK` | `400`, `401`, `403` | `FR-18`, `FR-24`, `US-30`, `UC-11`, `DEC-03` |
+
+> [!NOTE]
+> - **KYC Reviewer Role (`DEC-11`):** `PATCH /api/v1/kyc-submissions/:id/review` enforces `ADMIN` per the approved database design (`APR-09` / Agreement §5.6 / `kyc_submissions_reviewer_rule_chk`). Reconciliation with `FR-02` / `ASM-06` (which mention Support or Admin) remains tracked in `DEC-11`.
+> - **KYC Document Storage (`ASM-06` / `AMB-05`):** Per `ASM-06`, KYC submission stores validated document metadata (`documentType`, `documentReference`); binary file upload storage is not defined in the current requirements.
+> - **Audit Bridge (`FR-25`):** All privileged Identity & Administration writes invoke `AuditService.record(input, tx)` inside their ACID transaction. Because `modules/supporting/audit/` is unowned and still throws `NotImplementedException`, the Identity audit bridge logs a warning on `NotImplementedException` while re-throwing any real error; full DB audit persistence activates automatically once `AuditService.record` is implemented.
+
 ---
 
 ## 2. Partial Endpoints
@@ -86,11 +119,6 @@ The following operations are derived from `docs/requirements.md` (`FR-01`–`FR-
 
 | Owning Module | Planned Capability | Requirements / Use Cases | Planned Roles / Auth | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| `users` / `auth` | Customer self-registration (`basic` tier + initial wallet) | `FR-01`, `US-01`, `UC-08` | Public | **Planned** |
-| `auth` | User login & JWT issuance | `ASM-07`, `NFR-SEC-01` | Public | **Planned** |
-| `users` | Manual account block / unblock with rationale | `FR-21`, `US-29`, `FR-25` | `SUPPORT`, `ADMIN` | **Planned** |
-| `kyc` | Submit customer KYC identity document metadata | `FR-02`, `US-02`, `ASM-06` | `CUSTOMER` | **Planned** |
-| `kyc` | Approve / reject KYC submission (`APR-09`) | `FR-02`, `US-03`, `APR-09`, `DEC-11` | `ADMIN` *(reconcile `DEC-11`)* | **Planned** |
 | `wallets` | View wallet available balance, held balance, and ledger history | `FR-03`, `FR-05`, `US-04`, `US-05` | `CUSTOMER`, `AGENT` | **Planned** |
 | `wallets` | Simulated credit/debit card wallet top-up (`5–10,000 EGP`) | `FR-04`, `US-06`, `UC-03`, `AMB-03` | `CUSTOMER` | **Planned** |
 | `wallets` | Agent cash deposit wallet top-up (`Agent -> Customer`) | `FR-04`, `US-07`, `UC-03`, `ASM-05` | `AGENT` | **Planned** |
@@ -103,7 +131,6 @@ The following operations are derived from `docs/requirements.md` (`FR-01`–`FR-
 | `payments` | Manual / reconciliation status check for `UNKNOWN` payments | `FR-13`, `UC-05` *(seq diagram shows `POST /api/v1/payments/{paymentId}/refund-check`)* | `SUPPORT` / System | **Planned** |
 | `fees` | Dynamically update fixed, percentage, or tiered fee formulas | `FR-16`, `FR-24`, `US-30`, `UC-11` | `ADMIN` | **Planned** |
 | `promotions` | Configure promotional zero-fee campaign windows per biller | `FR-16`, `FR-24`, `US-31`, `APR-08` | `ADMIN` | **Planned** |
-| `fraud` | Dynamically update verification-tier daily limits | `FR-18`, `FR-24`, `US-30`, `DEC-03` | `ADMIN` | **Planned** |
 | `disputes` | Customer opens dispute ticket for a `Completed` payment | `FR-27`, `US-28`, `UC-06`, `APR-04` | `CUSTOMER` | **Planned** |
 | `disputes` / `refunds` | Support approves or rejects dispute; approved triggers bill-amount refund | `FR-27`, `UC-06`, `AMB-01`, `BR-REF-01`, `DEC-11` | `SUPPORT` *(reconcile `DEC-11`)* | **Planned** |
 | `reconciliation` | Ingest daily settlement file & view discrepancy reports | `FR-26`, `US-27`, `UC-07` | `SUPPORT`, `ADMIN` | **Planned** |

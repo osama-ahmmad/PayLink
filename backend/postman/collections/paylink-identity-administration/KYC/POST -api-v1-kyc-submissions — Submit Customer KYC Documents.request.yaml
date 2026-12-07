@@ -1,0 +1,38 @@
+$kind: http-request
+name: POST /api/v1/kyc-submissions — Submit Customer KYC Documents
+description: |-
+  Owning module: KycModule (KycController.submitDocuments -> KycService.submitDocuments).
+  Requirements: FR-02, US-02, UC-08, ASM-06, APR-09.
+  Authentication: Bearer token with CUSTOMER role (`{{accessToken}}`).
+  Expected success: HTTP 201 with status PENDING and reviewedByUserId = null.
+url: "{{baseUrl}}/api/v1/kyc-submissions"
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "documentType": "NATIONAL_ID",
+      "documentReference": "kyc/local/sample-doc-ref-001"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 201 Created', function () {
+          pm.response.to.have.status(201);
+      });
+
+      pm.test('Submission starts PENDING with null reviewedByUserId (APR-09)', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.be.a('string');
+          pm.expect(body.data.status).to.eql('PENDING');
+          pm.expect(body.data.reviewedByUserId).to.eql(null);
+          pm.expect(body.data.reviewedAt).to.eql(null);
+
+          pm.environment.set('kycSubmissionId', body.data.id);
+      });
+    language: text/javascript
+order: 1000

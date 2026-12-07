@@ -1,0 +1,36 @@
+$kind: http-request
+name: PATCH /api/v1/users/:id/block — Manual Block or Unblock User (Support or Admin)
+description: |-
+  Owning module: UsersModule (UsersController.setManualBlock -> UsersService.setManualBlock).
+  Requirements: FR-21, US-29, FR-25.
+  Authentication: Bearer token with SUPPORT or ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/users/{{userId}}/block"
+method: PATCH
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "blocked": true,
+      "rationale": "Manual fraud investigation hold"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Account status reflects manual block state', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.status).to.be.oneOf(['MANUALLY_BLOCKED', 'ACTIVE']);
+      });
+    language: text/javascript
+order: 8000

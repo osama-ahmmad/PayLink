@@ -1,0 +1,32 @@
+$kind: http-request
+name: PATCH /api/v1/users/me — Update Own Profile
+description: |-
+  Owning module: UsersModule (UsersController.updateOwnProfile -> UsersService.updateOwnProfile).
+  Authentication: Bearer token (`{{accessToken}}`).
+  Only safe non-privileged fields (`fullName`, `email`) are accepted.
+url: "{{baseUrl}}/api/v1/users/me"
+method: PATCH
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "fullName": "PayLink Customer Updated"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Profile is updated without altering privileged attributes', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.fullName).to.eql('PayLink Customer Updated');
+          pm.expect(body.data).to.not.have.property('passwordHash');
+      });
+    language: text/javascript
+order: 3000

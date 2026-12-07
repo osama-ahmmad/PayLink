@@ -1,0 +1,44 @@
+$kind: http-request
+name: POST /api/v1/auth/login — Authenticate User
+description: |-
+  Owning module: AuthModule (AuthController.login -> AuthService.authenticate).
+  Authentication: Public (@Public()).
+  Prerequisites: Set local environment variables `customerPhoneNumber` and `customerPassword` (keep passwords in Current Value / Vault only; never commit).
+  Expected success: HTTP 200 with `{ success: true, data: { accessToken, tokenType: "Bearer", expiresIn, user } }`.
+url: "{{baseUrl}}/api/v1/auth/login"
+method: POST
+auth:
+  type: noauth
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "phoneNumber": "{{customerPhoneNumber}}",
+      "password": "{{customerPassword}}"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Response follows standard PayLink success envelope with Bearer JWT', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data).to.be.an('object');
+          pm.expect(body.data.tokenType).to.eql('Bearer');
+          pm.expect(body.data.accessToken).to.be.a('string').and.not.be.empty;
+          pm.expect(body.data.expiresIn).to.be.a('number');
+          pm.expect(body.data.user).to.be.an('object');
+          pm.expect(body.data.user.id).to.be.a('string');
+          pm.expect(body.data.user).to.not.have.property('passwordHash');
+
+          pm.environment.set('accessToken', body.data.accessToken);
+          pm.environment.set('userId', body.data.user.id);
+      });
+    language: text/javascript
+order: 1000

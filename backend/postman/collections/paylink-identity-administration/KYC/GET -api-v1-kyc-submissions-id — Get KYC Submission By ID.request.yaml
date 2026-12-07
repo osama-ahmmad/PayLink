@@ -1,0 +1,22 @@
+$kind: http-request
+name: GET /api/v1/kyc-submissions/:id — Get KYC Submission By ID
+description: |-
+  Owning module: KycModule (KycController.getSubmissionById -> KycService.getSubmissionByIdForRequester).
+  Authentication: Bearer token (CUSTOMER owner or ADMIN).
+url: "{{baseUrl}}/api/v1/kyc-submissions/{{kycSubmissionId}}"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns requested KYC submission with string ID', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.be.a('string');
+          pm.expect(body.data.status).to.be.oneOf(['PENDING', 'APPROVED', 'REJECTED']);
+      });
+    language: text/javascript
+order: 4000

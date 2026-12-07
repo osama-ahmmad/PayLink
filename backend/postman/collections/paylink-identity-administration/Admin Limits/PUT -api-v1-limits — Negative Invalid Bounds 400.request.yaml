@@ -1,0 +1,37 @@
+$kind: http-request
+name: PUT /api/v1/limits — Negative Invalid Bounds 400
+description: |-
+  Owning module: LimitsModule (LimitsController.updateTierLimit -> LimitsService.updateTierLimit).
+  Negative test verifying zero daily limit or inverted min/max single payment bounds return HTTP 400 VALIDATION_ERROR.
+url: "{{baseUrl}}/api/v1/limits"
+method: PUT
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "verificationTier": "BASIC",
+      "dailyPaymentLimit": "0.00",
+      "minSinglePayment": "500.00",
+      "maxSinglePayment": "100.00"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 400 Bad Request', function () {
+          pm.response.to.have.status(400);
+      });
+
+      pm.test('Returns standard VALIDATION_ERROR envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.code).to.eql('VALIDATION_ERROR');
+      });
+    language: text/javascript
+order: 4000

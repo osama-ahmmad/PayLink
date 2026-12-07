@@ -1,0 +1,30 @@
+$kind: http-request
+name: GET /api/v1/users — List Users (Admin or Support)
+description: |-
+  Owning module: UsersModule (UsersController.listUsers -> UsersService.listUsers).
+  Authentication: Bearer token with ADMIN or SUPPORT role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/users?page=1&limit=20"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns paginated user list without password hashes', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data).to.be.an('array');
+          pm.expect(body.meta).to.include.all.keys('page', 'limit', 'totalItems', 'totalPages');
+          body.data.forEach(function (user) {
+              pm.expect(user.id).to.be.a('string');
+              pm.expect(user).to.not.have.property('passwordHash');
+          });
+      });
+    language: text/javascript
+order: 4000

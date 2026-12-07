@@ -1,4 +1,4 @@
 $kind: collection
 id: b087e597e24a8578b39de841
 name: Users
-description: "Group 1 (Shimaa) — Users module endpoints (pending implementation; requests will be added during Users sprint)."
+description: "Group 1 (Shimaa) — User & Admin account management endpoints under /api/v1/users."

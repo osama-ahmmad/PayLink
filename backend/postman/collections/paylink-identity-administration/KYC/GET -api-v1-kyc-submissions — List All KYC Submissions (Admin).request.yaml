@@ -1,0 +1,26 @@
+$kind: http-request
+name: GET /api/v1/kyc-submissions — List All KYC Submissions (Admin)
+description: |-
+  Owning module: KycModule (KycController.listSubmissions -> KycService.listSubmissions).
+  Authentication: Bearer token with ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/kyc-submissions?page=1&limit=20"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns paginated list of KYC submissions for Admin review', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data).to.be.an('array');
+          pm.expect(body.meta).to.include.all.keys('page', 'limit', 'totalItems', 'totalPages');
+      });
+    language: text/javascript
+order: 3000

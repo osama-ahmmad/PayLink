@@ -1,0 +1,45 @@
+$kind: http-request
+name: POST /api/v1/users/register — Register Customer
+description: |-
+  Owning module: UsersModule (UsersController.registerCustomer -> UsersService.registerCustomer).
+  Requirements: FR-01, US-01, UC-08.
+  Authentication: Public (@Public()).
+  Prerequisites: Set local `customerPhoneNumber` and `customerPassword` (keep passwords in Current Value / Vault only).
+url: "{{baseUrl}}/api/v1/users/register"
+method: POST
+auth:
+  type: noauth
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "phoneNumber": "{{customerPhoneNumber}}",
+      "fullName": "PayLink Customer",
+      "password": "{{customerPassword}}",
+      "email": "customer.local@paylink.test"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 201 Created', function () {
+          pm.response.to.have.status(201);
+      });
+
+      pm.test('Customer is created with BASIC tier, ACTIVE status, EGP wallet, and no passwordHash', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.be.a('string');
+          pm.expect(body.data.role).to.eql('CUSTOMER');
+          pm.expect(body.data.verificationTier).to.eql('BASIC');
+          pm.expect(body.data.status).to.eql('ACTIVE');
+          pm.expect(body.data.kycStatus).to.eql('UNVERIFIED');
+          pm.expect(body.data.walletId).to.be.a('string');
+          pm.expect(body.data).to.not.have.property('passwordHash');
+
+          pm.environment.set('userId', body.data.id);
+      });
+    language: text/javascript
+order: 1000

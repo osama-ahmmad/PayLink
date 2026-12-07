@@ -1,0 +1,22 @@
+$kind: http-request
+name: GET /api/v1/users/me — Get Own Profile
+description: |-
+  Owning module: UsersModule (UsersController.getOwnProfile -> UsersService.getProfileById).
+  Authentication: Bearer token (`{{accessToken}}`).
+url: "{{baseUrl}}/api/v1/users/me"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns authenticated user profile safely', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.be.a('string');
+          pm.expect(body.data).to.not.have.property('passwordHash');
+      });
+    language: text/javascript
+order: 2000

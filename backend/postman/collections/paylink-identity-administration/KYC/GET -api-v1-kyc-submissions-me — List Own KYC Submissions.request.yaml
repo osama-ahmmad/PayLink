@@ -1,0 +1,22 @@
+$kind: http-request
+name: GET /api/v1/kyc-submissions/me — List Own KYC Submissions
+description: |-
+  Owning module: KycModule (KycController.listMySubmissions -> KycService.listMySubmissions).
+  Authentication: Bearer token with CUSTOMER role (`{{accessToken}}`).
+url: "{{baseUrl}}/api/v1/kyc-submissions/me?page=1&limit=20"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns paginated list of authenticated customer KYC submissions', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data).to.be.an('array');
+          pm.expect(body.meta).to.include.all.keys('page', 'limit', 'totalItems', 'totalPages');
+      });
+    language: text/javascript
+order: 2000

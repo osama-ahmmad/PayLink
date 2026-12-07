@@ -1,0 +1,37 @@
+$kind: http-request
+name: DELETE /api/v1/users/:id — Soft Deactivate User (Admin)
+description: |-
+  Owning module: UsersModule (UsersController.deactivateUser -> UsersService.deactivateUser).
+  Requirements: APR-03, DEC-07 (soft deactivation preserving financial, KYC, and audit history).
+  Authentication: Bearer token with ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/users/{{targetUserId}}"
+method: DELETE
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "rationale": "Account closed per administrative request"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('User is soft-deactivated with DEACTIVATED status and UTC deletedAt timestamp', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.status).to.eql('DEACTIVATED');
+          pm.expect(body.data.deletedAt).to.be.a('string');
+          pm.expect(Date.parse(body.data.deletedAt)).to.not.be.NaN;
+      });
+    language: text/javascript
+order: 9000
