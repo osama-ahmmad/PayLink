@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { PaymentStatus } from '../../../../common/enums/domain.enums.js';
+import { DomainErrorCode } from '../../../../common/exceptions/domain.exception.js';
 import { PaymentStateMachine } from './payment-state-machine.js';
 
 describe('PaymentStateMachine', () => {
@@ -17,6 +18,10 @@ describe('PaymentStateMachine', () => {
     [PaymentStatus.FAILED, PaymentStatus.REFUNDED],
   ];
 
+  const validTransitionSet = new Set(
+    validTransitions.map(([from, to]) => `${from}->${to}`),
+  );
+
   it.each(validTransitions)(
     'allows approved transition %s -> %s',
     (from, to) => {
@@ -24,6 +29,32 @@ describe('PaymentStateMachine', () => {
       expect(() => machine.assertTransition(from, to)).not.toThrow();
     },
   );
+
+  it('rejects every single unapproved pair across the exhaustive 8x8 transition matrix with INVALID_STATE_TRANSITION', () => {
+    const allStates = Object.values(PaymentStatus);
+
+    for (const from of allStates) {
+      for (const to of allStates) {
+        const key = `${from}->${to}`;
+        const expected = validTransitionSet.has(key);
+        expect(machine.canTransition(from, to)).toBe(expected);
+
+        if (!expected) {
+          let caught: unknown;
+          try {
+            machine.assertTransition(from, to);
+          } catch (error) {
+            caught = error;
+          }
+          expect(caught).toBeInstanceOf(ConflictException);
+          const response = (caught as ConflictException).getResponse() as {
+            code?: string;
+          };
+          expect(response.code).toBe(DomainErrorCode.INVALID_STATE_TRANSITION);
+        }
+      }
+    }
+  });
 
   it('forbids direct UNKNOWN -> REFUNDED transition (Strict Rule 2.5)', () => {
     expect(
@@ -62,7 +93,6 @@ describe('PaymentStateMachine', () => {
     expect(machine.isTerminal(PaymentStatus.UNKNOWN)).toBe(false);
     expect(machine.isTerminal(PaymentStatus.FAILED)).toBe(false);
 
-    // Cannot skip hold or biller dispatch
     expect(
       machine.canTransition(PaymentStatus.INITIATED, PaymentStatus.COMPLETED),
     ).toBe(false);

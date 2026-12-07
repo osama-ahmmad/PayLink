@@ -1,0 +1,30 @@
+$kind: http-request
+name: POST /api/v1/refunds — Negative Customer Forbidden 403
+description: |-
+  Negative RBAC test verifying that a CUSTOMER cannot execute a completed-payment refund directly (HTTP 403 FORBIDDEN).
+url: "{{baseUrl}}/api/v1/refunds"
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "paymentId": "{{paymentId}}",
+      "reason": "Unauthorized customer self-refund attempt"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 403 Forbidden', function () {
+          pm.response.to.have.status(403);
+      });
+
+      pm.test('Returns standard FORBIDDEN error envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.code).to.eql('FORBIDDEN');
+      });
+    language: text/javascript
+order: 4000

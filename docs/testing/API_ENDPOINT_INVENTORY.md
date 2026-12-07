@@ -15,7 +15,7 @@
 
 ---
 
-## 1. Implemented Endpoints (21 Live Routes)
+## 1. Implemented Endpoints (40 Live Routes)
 
 ### 1.1 Infrastructure Probes (2 Routes — Outside `/api/v1`)
 
@@ -105,6 +105,36 @@ All routes below mount under `/api/v1`, return the standard `{ success: true, da
 > - **KYC Document Storage (`ASM-06` / `AMB-05`):** Per `ASM-06`, KYC submission stores validated document metadata (`documentType`, `documentReference`); binary file upload storage is not defined in the current requirements.
 > - **Audit Bridge (`FR-25`):** All privileged Identity & Administration writes invoke `AuditService.record(input, tx)` inside their ACID transaction. Because `modules/supporting/audit/` is unowned and still throws `NotImplementedException`, the Identity audit bridge logs a warning on `NotImplementedException` while re-throwing any real error; full DB audit persistence activates automatically once `AuditService.record` is implemented.
 
+### 1.4 Group 4 — Payments & Transaction Processing (19 Routes — Owner: Osama)
+
+All routes below mount under `/api/v1`, return the standard `{ success: true, data, meta? }` envelope (and `{ success: false, error: { code, message, details? }, timestamp, path }` on errors), serialize `BigInt` IDs and `DECIMAL(18, 2)` money values as strings, and serialize timestamps as ISO-8601 UTC. Covered by unit tests (`*.spec.ts`), E2E tests (`backend/test/payment-processing.e2e-spec.ts`), and Postman Native Git collection (`backend/postman/collections/paylink-payment-processing/`).
+
+| Module | Method & Route | Auth / Roles | Request DTO / Params / Headers | Success Status | Key Error Statuses | Requirements |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `payments` | `POST /api/v1/payments` | Bearer (`CUSTOMER`, `AGENT`) | `Idempotency-Key` header, `InitiatePaymentDto` | `200 OK` (`COMPLETED` / `REFUNDED` / replay) or `202 Accepted` (`UNKNOWN` / `SENT_TO_BILLER` async / `INITIATED` OTP) | `400`, `401`, `403`, `404`, `409`, `422` | `FR-09`–`FR-13`, `FR-17`, `UC-01`, `UC-02`, `UC-04`, `UC-05` |
+| `payments` | `POST /api/v1/payments/:id/approve-otp` | Bearer (`AGENT` initiator) | `:id` (`ParseBigIntPipe`), `ApproveAgentPaymentOtpDto` | `200 OK` or `202 Accepted` | `400`, `401`, `403`, `404`, `409`, `422` | `FR-17`, `UC-02` Mode 2 |
+| `payments` | `GET /api/v1/payments` | Bearer (`CUSTOMER`/`AGENT` own; `SUPPORT`/`ADMIN` all) | `ListPaymentsQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-20`, `US-25`, `UC-12` |
+| `payments` | `GET /api/v1/payments/:id` | Bearer (owner or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-20`, `UC-12` |
+| `payments` | `GET /api/v1/payments/reference/:paymentReference` | Bearer (owner or `SUPPORT`/`ADMIN`) | `:paymentReference` | `200 OK` | `401`, `403`, `404` | `FR-20`, `US-25`, `UC-12` |
+| `payments` | `GET /api/v1/payments/:id/history` | Bearer (owner or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-11`, `FR-20`, `UC-12` |
+| `payments` | `POST /api/v1/payments/callbacks/:billerCode` | `@Public()` + signature verification | `:billerCode`, `ReceiveBillerCallbackBodyDto` | `200 OK` | `400`, `401` (invalid sig), `404`, `409`, `422` | `FR-14`, `US-19`, `BR-BIL-04` |
+| `payments` | `POST /api/v1/payments/:id/refund-check` | Bearer (`SUPPORT`, `ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-13`, `BR-BIL-02`, `UC-05` |
+| `payments` | `POST /api/v1/payments/retries/process-due` | Bearer (`SUPPORT`, `ADMIN`) | — | `200 OK` | `401`, `403` | `FR-13`, `BR-BIL-02`, `UC-05` |
+| `payments` | `POST /api/v1/payments/:id/release-hold` | Bearer (`SUPPORT`, `ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-12`, `UC-04` Exception 4a |
+| `refunds` | `POST /api/v1/refunds` | Bearer (`SUPPORT`, `ADMIN`) | `CreateCompletedPaymentRefundDto` | `201 Created` | `400`, `401`, `403`, `404`, `409`, `422` | `FR-27`, `BR-REF-01`, `AMB-01`, `UC-06` |
+| `refunds` | `GET /api/v1/refunds` | Bearer (`CUSTOMER`/`AGENT` own; `SUPPORT`/`ADMIN` all) | `ListRefundsQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-27`, `UC-06`, `UC-12` |
+| `refunds` | `GET /api/v1/refunds/:id` | Bearer (payment owner or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-27`, `UC-06` |
+| `disputes` | `POST /api/v1/disputes` | Bearer (`CUSTOMER`) | `OpenDisputeTicketDto` | `201 Created` | `400`, `401`, `403`, `404`, `409` | `FR-27`, `US-28`, `UC-06`, `APR-04`, `DEC-09` |
+| `disputes` | `GET /api/v1/disputes/me` | Bearer (`CUSTOMER`) | `ListDisputesQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-27`, `US-28`, `UC-06` |
+| `disputes` | `GET /api/v1/disputes` | Bearer (`SUPPORT`, `ADMIN`) | `ListDisputesQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-27`, `UC-06`, `DEC-11` |
+| `disputes` | `GET /api/v1/disputes/:id` | Bearer (`CUSTOMER` owner or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-27`, `UC-06` |
+| `disputes` | `PATCH /api/v1/disputes/:id/approve` | Bearer (`SUPPORT`, `ADMIN`) | `:id`, `ResolveDisputeTicketDto` | `200 OK` | `400`, `401`, `403`, `404`, `409`, `422` | `FR-27`, `UC-06`, `APR-04`, `DEC-11` |
+| `disputes` | `PATCH /api/v1/disputes/:id/reject` | Bearer (`SUPPORT`, `ADMIN`) | `:id`, `ResolveDisputeTicketDto` | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-27`, `UC-06` Alt 4a, `APR-04`, `DEC-11` |
+
+> [!NOTE]
+> - **Cross-Module Integration Ports:** Payment Processing consumes Group 2 (`PAYMENT_BILLER_GATEWAY` / `PAYMENT_BILLER_ADAPTERS`) and Group 3 (`PAYMENT_FINANCIAL_GATEWAY`) through hexagonal ports without direct writes to Biller, Wallet, or Ledger tables. Live execution of financial postings (`holdFunds`, `settleHold`, `releaseHold`, `postCompletedPaymentRefund`) and concrete biller protocol adapters activates automatically once Group 2 (Ahmed) and Group 3 (Mohammed) bind their implementations.
+> - **Callback Signing (`OQ-03`):** `POST /api/v1/payments/callbacks/:billerCode` validates authenticity via `PAYMENT_CALLBACK_SIGNATURE_VERIFIER` honoring `signatureValid` without inventing provider-specific signing headers or hash algorithms.
+
 ---
 
 ## 2. Partial Endpoints
@@ -125,14 +155,8 @@ The following operations are derived from `docs/requirements.md` (`FR-01`–`FR-
 | `billers` | List active billers & inspect service input schemas | `FR-07`, `US-10`, `UC-10` | `CUSTOMER`, `AGENT` | **Planned** |
 | `billers` | Create, update, and enable/disable billers & schemas | `FR-06`, `US-08`, `US-09`, `UC-10` | `ADMIN` | **Planned** |
 | `bill-inquiries` | Execute live bill inquiry (amount + fee + total due) | `FR-08`, `US-11`, `US-12`, `APR-07` | `CUSTOMER`, `AGENT` | **Planned** |
-| `payments` | Initiate bill payment with `Idempotency-Key` (personal & agent-assisted) | `FR-09`–`FR-12`, `FR-17`, `UC-01`, `UC-02` *(seq diagram shows `POST /api/v1/payments`)* | `CUSTOMER`, `AGENT` | **Planned** |
-| `payments` | Query payment status / search by reference & lifecycle history | `FR-20`, `US-25`, `UC-12` | Owner / `SUPPORT` | **Planned** |
-| `payments` | Receive TopUpNet asynchronous webhook callbacks | `FR-14`, `US-19`, `BR-BIL-04` | Webhook signature auth | **Planned** |
-| `payments` | Manual / reconciliation status check for `UNKNOWN` payments | `FR-13`, `UC-05` *(seq diagram shows `POST /api/v1/payments/{paymentId}/refund-check`)* | `SUPPORT` / System | **Planned** |
 | `fees` | Dynamically update fixed, percentage, or tiered fee formulas | `FR-16`, `FR-24`, `US-30`, `UC-11` | `ADMIN` | **Planned** |
 | `promotions` | Configure promotional zero-fee campaign windows per biller | `FR-16`, `FR-24`, `US-31`, `APR-08` | `ADMIN` | **Planned** |
-| `disputes` | Customer opens dispute ticket for a `Completed` payment | `FR-27`, `US-28`, `UC-06`, `APR-04` | `CUSTOMER` | **Planned** |
-| `disputes` / `refunds` | Support approves or rejects dispute; approved triggers bill-amount refund | `FR-27`, `UC-06`, `AMB-01`, `BR-REF-01`, `DEC-11` | `SUPPORT` *(reconcile `DEC-11`)* | **Planned** |
 | `reconciliation` | Ingest daily settlement file & view discrepancy reports | `FR-26`, `US-27`, `UC-07` | `SUPPORT`, `ADMIN` | **Planned** |
 | `audit` | Inspect immutable audit trail for entity/transaction | `FR-25`, `UC-12`, `NFR-AUD-01` | `SUPPORT`, `ADMIN` | **Planned** |
 | `ledger` | Daily operational totals rollup (payments, fees, commissions, failures) | `FR-28`, `US-32` | `ADMIN` | **Planned** |

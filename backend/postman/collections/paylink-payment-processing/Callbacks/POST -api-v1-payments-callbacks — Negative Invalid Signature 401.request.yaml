@@ -1,0 +1,37 @@
+$kind: http-request
+name: POST /api/v1/payments/callbacks/:billerCode — Negative Invalid Signature 401
+description: |-
+  Negative authenticity test verifying that a callback failing signature verification returns HTTP 401 UNAUTHORIZED without altering Payment state.
+url: "{{baseUrl}}/api/v1/payments/callbacks/{{billerCode}}"
+method: POST
+auth:
+  type: noauth
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "externalEventId": "evt-postman-invalid-sig-0001",
+      "externalTransactionReference": "{{externalTransactionReference}}",
+      "eventType": "success",
+      "payload": {
+        "billAmount": "350.00"
+      },
+      "signatureValid": false
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 401 Unauthorized', function () {
+          pm.response.to.have.status(401);
+      });
+
+      pm.test('Returns standard UNAUTHORIZED error envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.code).to.eql('UNAUTHORIZED');
+      });
+    language: text/javascript
+order: 3000

@@ -1,5 +1,6 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, HttpStatus, Injectable } from '@nestjs/common';
 import { PaymentStatus } from '../../../../common/enums/domain.enums.js';
+import { DomainErrorCode } from '../../../../common/exceptions/domain.exception.js';
 
 /**
  * Authoritative Payment Lifecycle State Machine (FR-11, BR-PAY-05, AMB-01,
@@ -43,9 +44,12 @@ export class PaymentStateMachine {
 
   assertTransition(current: PaymentStatus, next: PaymentStatus): void {
     if (!this.canTransition(current, next)) {
-      throw new ConflictException(
-        `Invalid payment state transition from ${current} to ${next}`,
-      );
+      throw new ConflictException({
+        statusCode: HttpStatus.CONFLICT,
+        code: DomainErrorCode.INVALID_STATE_TRANSITION,
+        error: 'Conflict',
+        message: `Invalid payment state transition from ${current} to ${next}`,
+      });
     }
   }
 

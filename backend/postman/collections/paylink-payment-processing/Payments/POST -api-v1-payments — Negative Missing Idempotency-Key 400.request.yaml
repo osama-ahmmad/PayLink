@@ -1,0 +1,32 @@
+$kind: http-request
+name: POST /api/v1/payments — Negative Missing Idempotency-Key 400
+description: |-
+  Negative validation test verifying that omitting the mandatory `Idempotency-Key` header returns HTTP 400 with `VALIDATION_ERROR`.
+url: "{{baseUrl}}/api/v1/payments"
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "billerId": "{{billerId}}",
+      "billReference": "MTR-2026-0002",
+      "billAmount": "100.00"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 400 Bad Request', function () {
+          pm.response.to.have.status(400);
+      });
+
+      pm.test('Returns standard VALIDATION_ERROR envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.code).to.eql('VALIDATION_ERROR');
+          pm.expect(body.path).to.eql('/api/v1/payments');
+      });
+    language: text/javascript
+order: 3000
