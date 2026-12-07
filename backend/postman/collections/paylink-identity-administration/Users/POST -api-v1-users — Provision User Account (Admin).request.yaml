@@ -1,0 +1,42 @@
+$kind: http-request
+name: POST /api/v1/users — Provision User Account (Admin)
+description: |-
+  Owning module: UsersModule (UsersController.createUserByAdmin -> UsersService.createUserByAdmin).
+  Requirements: STK-04 (provision internal staff or agent accounts).
+  Authentication: Bearer token with ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/users"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "phoneNumber": "{{targetPhoneNumber}}",
+      "fullName": "Provisioned Agent User",
+      "password": "{{targetPassword}}",
+      "role": "AGENT"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 201 Created', function () {
+          pm.response.to.have.status(201);
+      });
+
+      pm.test('Provisioned account reflects requested role without leaking passwordHash', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.be.a('string');
+          pm.expect(body.data.role).to.eql('AGENT');
+          pm.expect(body.data).to.not.have.property('passwordHash');
+
+          pm.environment.set('targetUserId', body.data.id);
+      });
+    language: text/javascript
+order: 5000

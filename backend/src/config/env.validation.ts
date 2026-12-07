@@ -4,10 +4,15 @@ export interface ValidatedEnv {
   NODE_ENV: NodeEnv;
   PORT: number;
   DATABASE_URL: string;
+  JWT_SECRET?: string;
+  JWT_EXPIRES_IN_SECONDS?: number;
 }
 
 const VALID_NODE_ENVS = new Set<NodeEnv>(['development', 'production', 'test']);
 const VALID_DB_PROTOCOLS = new Set(['postgresql:', 'postgres:']);
+const MIN_JWT_SECRET_LENGTH = 32;
+const MIN_JWT_EXPIRES_IN_SECONDS = 60;
+const MAX_JWT_EXPIRES_IN_SECONDS = 86_400;
 
 export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
   const rawNodeEnv =
@@ -55,9 +60,39 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     );
   }
 
-  return {
+  const validated: ValidatedEnv = {
     NODE_ENV: rawNodeEnv as NodeEnv,
     PORT: port,
     DATABASE_URL: databaseUrl,
   };
+
+  const rawJwtSecret = config.JWT_SECRET;
+  if (rawJwtSecret !== undefined && rawJwtSecret !== '') {
+    if (
+      typeof rawJwtSecret !== 'string' ||
+      rawJwtSecret.trim().length < MIN_JWT_SECRET_LENGTH
+    ) {
+      throw new Error(
+        `Invalid JWT_SECRET: must be at least ${MIN_JWT_SECRET_LENGTH} characters long.`,
+      );
+    }
+    validated.JWT_SECRET = rawJwtSecret.trim();
+  }
+
+  const rawJwtExpires = config.JWT_EXPIRES_IN_SECONDS;
+  if (rawJwtExpires !== undefined && rawJwtExpires !== '') {
+    const parsedExpires = Number(rawJwtExpires);
+    if (
+      !Number.isInteger(parsedExpires) ||
+      parsedExpires < MIN_JWT_EXPIRES_IN_SECONDS ||
+      parsedExpires > MAX_JWT_EXPIRES_IN_SECONDS
+    ) {
+      throw new Error(
+        `Invalid JWT_EXPIRES_IN_SECONDS: expected an integer between ${MIN_JWT_EXPIRES_IN_SECONDS} and ${MAX_JWT_EXPIRES_IN_SECONDS}.`,
+      );
+    }
+    validated.JWT_EXPIRES_IN_SECONDS = parsedExpires;
+  }
+
+  return validated;
 }

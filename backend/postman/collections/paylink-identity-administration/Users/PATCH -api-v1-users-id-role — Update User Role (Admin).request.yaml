@@ -1,0 +1,35 @@
+$kind: http-request
+name: PATCH /api/v1/users/:id/role — Update User Role (Admin)
+description: |-
+  Owning module: UsersModule (UsersController.updateUserRole -> UsersService.updateUserRole).
+  Authentication: Bearer token with ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/users/{{targetUserId}}/role"
+method: PATCH
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "role": "SUPPORT",
+      "rationale": "Internal operations role assignment"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('User role is updated', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.role).to.eql('SUPPORT');
+      });
+    language: text/javascript
+order: 7000

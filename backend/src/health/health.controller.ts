@@ -1,4 +1,5 @@
 import { Controller, Get } from '@nestjs/common';
+import { Public } from '../common/decorators/public.decorator.js';
 import {
   HealthService,
   type DatabaseHealthResponse,
@@ -8,6 +9,7 @@ import {
 export class HealthController {
   constructor(private readonly healthService: HealthService) {}
 
+  @Public()
   @Get('db')
   checkDatabase(): Promise<DatabaseHealthResponse> {
     return this.healthService.checkDatabase();

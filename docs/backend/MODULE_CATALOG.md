@@ -29,12 +29,12 @@
 - **Architectural Notes:**
   - Administrative Limits & Configurations (`LimitConfiguration`) is implemented directly in `modules/identity-administration/limits/` (`LimitsModule`, `LimitsService`) under Shimaa's ownership, while cross-cutting fraud detection and velocity checks remain in `modules/supporting/fraud/` (`FraudModule` consumes `LimitsService`).
 
-| Module | Path (`backend/src/...`) | Primary Prisma Models | Traceable Requirements | DTOs / Interfaces / Policies | Dependencies | Planned Authorization | Status |
+| Module | Path (`backend/src/...`) | Primary Prisma Models | Traceable Requirements | DTOs / Interfaces / Policies | Dependencies | Authorization | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **auth** | `modules/identity-administration/auth/` | *(Reads `User` via `UsersService`)* | `FR-01`, `ASM-07`, `NFR-SEC-01` | `LoginCredentialsDto`, `AuthenticatedUser` | `UsersModule` | Public (login); JWT verification | Ready for Sprint |
-| **users** | `modules/identity-administration/users/` | `User` | `FR-01`, `FR-21`, `US-01`, `US-29`, `UC-08` | `RegisterCustomerDto`, `UpdateAccountBlockDto` | `PrismaModule`, `AuditModule` | Public (register); `SUPPORT`/`ADMIN` (block/unblock) | Ready for Sprint |
-| **kyc** | `modules/identity-administration/kyc/` | `KycSubmission` | `FR-02`, `US-02`, `US-03`, `UC-08`, `APR-09` | `SubmitKycDto`, `ReviewKycSubmissionDto`, `assertKycReviewerInvariant` | `PrismaModule`, `UsersModule`, `AuditModule` | `CUSTOMER` (submit); `ADMIN` (review per `APR-09`; see `DEC-11`) | Ready + Policy Tested |
-| **limits** | `modules/identity-administration/limits/` | `LimitConfiguration` | `FR-18`, `FR-24`, `US-30`, `UC-11`, `DEC-03` | `UpdateLimitConfigurationDto`, `TierLimitPolicy` | `PrismaModule`, `AuditModule` | `ADMIN` (configure limits); internal read by `FraudService` | Ready for Sprint |
+| **auth** | `modules/identity-administration/auth/` | *(Reads `User` via `UsersService`)* | `FR-01`, `ASM-07`, `AMB-06`, `NFR-SEC-01` | `LoginCredentialsDto`, `AuthLoginResult`, `AuthenticatedUser`, HS256 JWT (`TOKEN_VERIFIER`) | `UsersModule` | Public (`POST /api/v1/auth/login`); Bearer JWT (`GET /api/v1/auth/me`) + global `BearerAuthGuard` / `RolesGuard` | **Implemented & Tested** |
+| **users** | `modules/identity-administration/users/` | `User` *(initializes `Wallet` + `AVAILABLE`/`HELD` `LedgerAccount`s on customer/agent provisioning)* | `FR-01`, `FR-21`, `US-01`, `US-29`, `UC-08`, `STK-04`, `APR-03`, `DEC-07` | `RegisterCustomerDto`, `UpdateOwnProfileDto`, `CreateUserByAdminDto`, `UpdateUserRoleDto`, `UpdateAccountBlockDto`, `DeactivateUserDto`, `ListUsersQueryDto`, `UserProfileDto` | `PrismaModule`, `AuditModule` | Public (`register`); Authenticated owner (`me`, `:id`); `SUPPORT`/`ADMIN` (list, view, block/unblock); `ADMIN` (provision, role, soft-deactivate) | **Implemented & Tested** |
+| **kyc** | `modules/identity-administration/kyc/` | `KycSubmission` | `FR-02`, `US-02`, `US-03`, `UC-08`, `ASM-06`, `APR-09`, `DEC-11` | `SubmitKycDto`, `ReviewKycSubmissionDto`, `ListKycSubmissionsQueryDto`, `KycSubmissionResponseDto`, `assertKycReviewerInvariant` | `PrismaModule`, `UsersModule`, `AuditModule` | `CUSTOMER` (submit, list own, view own); `ADMIN` (list all, view, approve/reject per `APR-09`; see `DEC-11`) | **Implemented & Tested** |
+| **limits** | `modules/identity-administration/limits/` | `LimitConfiguration` | `FR-18`, `FR-24`, `US-30`, `UC-11`, `BR-PAY-01..02`, `DEC-03` | `UpdateLimitConfigurationDto`, `TierLimitPolicy`, `ValidatePaymentLimitInput` | `PrismaModule`, `AuditModule` | `ADMIN` (`GET /api/v1/limits`, `GET /api/v1/limits/:tier`, `PUT /api/v1/limits`); internal read & validation by `FraudService` / Wallet / Payment modules | **Implemented & Tested** |
 
 ---
 
@@ -95,16 +95,16 @@
 
 ## 3. Team Ownership & API Testing Matrix
 
-> Only `app` (`GET /`) and `health` (`GET /health/db`) have implemented HTTP endpoints and Postman collections today. API tester assignments remain **Unassigned** until confirmed by the team.
+> `app` (`GET /`), `health` (`GET /health/db`), and **Group 1 — Identity & Administration** (`auth`, `users`, `kyc`, `limits` under `/api/v1/...`) have implemented HTTP endpoints and Postman collections. API tester assignments remain **Unassigned** until confirmed by the team.
 
 | Group | Module | Backend Owner | API Tester | Postman Collection Path | Implementation Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | Infrastructure | `app` (Root) | Shared | Unassigned | `backend/postman/collections/paylink-system/` | **Implemented** (`GET /`) |
 | Infrastructure | `health` | Shared | Unassigned | `backend/postman/collections/paylink-system/` | **Implemented** (`GET /health/db`) |
-| Group 1 — Identity & Admin | `auth` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Auth/` *(folders ready; endpoints planned)* | Ready for Sprint |
-| Group 1 — Identity & Admin | `users` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Users/` *(folders ready; endpoints planned)* | Ready for Sprint |
-| Group 1 — Identity & Admin | `kyc` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/KYC/` *(folders ready; endpoints planned)* | Ready + Policy Tested |
-| Group 1 — Identity & Admin | `limits` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Admin Limits/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 1 — Identity & Admin | `auth` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Auth/` | **Implemented & Tested** |
+| Group 1 — Identity & Admin | `users` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Users/` | **Implemented & Tested** |
+| Group 1 — Identity & Admin | `kyc` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/KYC/` | **Implemented & Tested** |
+| Group 1 — Identity & Admin | `limits` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Admin Limits/` | **Implemented & Tested** |
 | Group 2 — Biller Management | `billers` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Billers/` *(folders ready; endpoints planned)* | Ready for Sprint |
 | Group 2 — Biller Management | `bill-inquiries` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Bill Inquiries/` *(folders ready; endpoints planned)* | Ready for Sprint |
 | Group 3 — Wallet & Financial | `wallets` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Wallets/` *(folders ready; endpoints planned)* | Ready for Sprint |

@@ -1,0 +1,29 @@
+$kind: http-request
+name: GET /api/v1/limits/BASIC — Get Tier Limit By Tier (Admin)
+description: |-
+  Owning module: LimitsModule (LimitsController.getTierLimit -> LimitsService.getTierLimit).
+  Authentication: Bearer token with ADMIN role (`{{adminAccessToken}}`).
+  Expected success: HTTP 200 with exact decimal limit policy for BASIC tier.
+url: "{{baseUrl}}/api/v1/limits/BASIC"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns BASIC tier limit policy as exact decimal strings', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.verificationTier).to.eql('BASIC');
+          pm.expect(body.data.dailyPaymentLimit).to.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.minSinglePayment).to.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.maxSinglePayment).to.match(/^\d+\.\d{2}$/);
+      });
+    language: text/javascript
+order: 2000

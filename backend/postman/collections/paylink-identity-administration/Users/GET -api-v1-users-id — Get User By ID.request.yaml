@@ -1,0 +1,22 @@
+$kind: http-request
+name: GET /api/v1/users/:id — Get User By ID
+description: |-
+  Owning module: UsersModule (UsersController.getUserById -> UsersService.getUserByIdForRequester).
+  Authentication: Bearer token. CUSTOMER/AGENT may read only their own ID; SUPPORT/ADMIN may read any ID.
+url: "{{baseUrl}}/api/v1/users/{{userId}}"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns requested user profile with BigInt ID serialized as string', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.be.a('string');
+          pm.expect(body.data).to.not.have.property('passwordHash');
+      });
+    language: text/javascript
+order: 6000

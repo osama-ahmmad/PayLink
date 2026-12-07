@@ -57,4 +57,45 @@ describe('validateEnv', () => {
       validateEnv({ DATABASE_URL: validDatabaseUrl, NODE_ENV: 'staging' }),
     ).toThrow('Invalid NODE_ENV');
   });
+
+  it('validates optional JWT_SECRET and JWT_EXPIRES_IN_SECONDS when provided', () => {
+    const secret = 'a'.repeat(32);
+    const result = validateEnv({
+      DATABASE_URL: validDatabaseUrl,
+      JWT_SECRET: secret,
+      JWT_EXPIRES_IN_SECONDS: '7200',
+    });
+
+    expect(result).toEqual({
+      NODE_ENV: 'development',
+      PORT: 3000,
+      DATABASE_URL: validDatabaseUrl,
+      JWT_SECRET: secret,
+      JWT_EXPIRES_IN_SECONDS: 7200,
+    });
+  });
+
+  it('rejects short JWT_SECRET without leaking the secret value', () => {
+    const shortSecret = 'too_short_secret_val';
+    try {
+      validateEnv({
+        DATABASE_URL: validDatabaseUrl,
+        JWT_SECRET: shortSecret,
+      });
+      expect.unreachable('Expected validateEnv to throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain('Invalid JWT_SECRET');
+      expect((error as Error).message).not.toContain(shortSecret);
+    }
+  });
+
+  it('rejects out-of-range JWT_EXPIRES_IN_SECONDS', () => {
+    expect(() =>
+      validateEnv({
+        DATABASE_URL: validDatabaseUrl,
+        JWT_EXPIRES_IN_SECONDS: '10',
+      }),
+    ).toThrow('Invalid JWT_EXPIRES_IN_SECONDS');
+  });
 });

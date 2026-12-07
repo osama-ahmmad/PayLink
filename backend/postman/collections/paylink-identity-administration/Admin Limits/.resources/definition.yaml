@@ -1,4 +1,4 @@
 $kind: collection
 id: c9ac647c213599f5fdc82ffe
 name: Admin Limits
-description: "Group 1 (Shimaa) — Administrative Limits & Configurations endpoints (pending implementation; requests will be added during Limits sprint)."
+description: "Group 1 (Shimaa) — Administrative Limits & Configurations endpoints under /api/v1/limits (DEC-03)."

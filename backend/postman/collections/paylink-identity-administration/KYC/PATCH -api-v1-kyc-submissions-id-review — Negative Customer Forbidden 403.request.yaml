@@ -1,0 +1,31 @@
+$kind: http-request
+name: PATCH /api/v1/kyc-submissions/:id/review — Negative Customer Forbidden 403
+description: |-
+  Owning module: KycModule + RolesGuard.
+  Negative test verifying customers cannot approve or reject KYC submissions (HTTP 403 FORBIDDEN).
+url: "{{baseUrl}}/api/v1/kyc-submissions/{{kycSubmissionId}}/review"
+method: PATCH
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "decision": "APPROVED",
+      "reviewNote": "Unauthorized customer self-approval attempt"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 403 Forbidden', function () {
+          pm.response.to.have.status(403);
+      });
+
+      pm.test('Returns standard FORBIDDEN error envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.code).to.eql('FORBIDDEN');
+      });
+    language: text/javascript
+order: 6000

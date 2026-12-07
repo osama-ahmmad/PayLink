@@ -7,6 +7,33 @@ values:
     value: ""
     type: secret
     enabled: true
+  - key: adminAccessToken
+    value: ""
+    type: secret
+    enabled: true
   - key: idempotencyKey
+    value: ""
+    enabled: true
+  - key: customerPhoneNumber
+    value: ""
+    enabled: true
+  - key: customerPassword
+    value: ""
+    type: secret
+    enabled: true
+  - key: targetPhoneNumber
+    value: ""
+    enabled: true
+  - key: targetPassword
+    value: ""
+    type: secret
+    enabled: true
+  - key: userId
+    value: ""
+    enabled: true
+  - key: targetUserId
+    value: ""
+    enabled: true
+  - key: kycSubmissionId
     value: ""
     enabled: true

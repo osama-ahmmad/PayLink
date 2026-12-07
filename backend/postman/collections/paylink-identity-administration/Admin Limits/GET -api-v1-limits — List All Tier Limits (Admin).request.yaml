@@ -1,0 +1,32 @@
+$kind: http-request
+name: GET /api/v1/limits — List All Tier Limits (Admin)
+description: |-
+  Owning module: LimitsModule (LimitsController.listAllTierLimits -> LimitsService.listAllTierLimits).
+  Authentication: Bearer token with ADMIN role (`{{adminAccessToken}}`).
+  Expected success: HTTP 200 with BASIC and VERIFIED tier policies serialized as exact decimal strings.
+url: "{{baseUrl}}/api/v1/limits"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns BASIC and VERIFIED tier limits with exact decimal strings', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data).to.be.an('array').with.lengthOf(2);
+          body.data.forEach(function (policy) {
+              pm.expect(policy.verificationTier).to.be.oneOf(['BASIC', 'VERIFIED']);
+              pm.expect(policy.dailyPaymentLimit).to.match(/^\d+\.\d{2}$/);
+              pm.expect(policy.minSinglePayment).to.match(/^\d+\.\d{2}$/);
+              pm.expect(policy.maxSinglePayment).to.match(/^\d+\.\d{2}$/);
+          });
+      });
+    language: text/javascript
+order: 1000

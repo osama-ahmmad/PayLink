@@ -1,0 +1,41 @@
+$kind: http-request
+name: PUT /api/v1/limits — Update Tier Limit Configuration (Admin)
+description: |-
+  Owning module: LimitsModule (LimitsController.updateTierLimit -> LimitsService.updateTierLimit).
+  Requirements: FR-18, FR-24, US-30, UC-11, DEC-03.
+  Authentication: Bearer token with ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/limits"
+method: PUT
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "verificationTier": "BASIC",
+      "dailyPaymentLimit": "5000.00",
+      "minSinglePayment": "5.00",
+      "maxSinglePayment": "10000.00"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns updated tier limit configuration as exact decimal strings', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.verificationTier).to.eql('BASIC');
+          pm.expect(body.data.dailyPaymentLimit).to.eql('5000.00');
+          pm.expect(body.data.minSinglePayment).to.eql('5.00');
+          pm.expect(body.data.maxSinglePayment).to.eql('10000.00');
+      });
+    language: text/javascript
+order: 3000

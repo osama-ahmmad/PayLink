@@ -1,0 +1,39 @@
+$kind: http-request
+name: PATCH /api/v1/kyc-submissions/:id/review — Review KYC Submission (Admin)
+description: |-
+  Owning module: KycModule (KycController.reviewSubmission -> KycService.reviewSubmission).
+  Requirements: FR-02, US-03, APR-09, DEC-11.
+  Authentication: Bearer token with ADMIN role (`{{adminAccessToken}}`).
+  Expected success: HTTP 200 with status APPROVED or REJECTED and non-null reviewedByUserId.
+url: "{{baseUrl}}/api/v1/kyc-submissions/{{kycSubmissionId}}/review"
+method: PATCH
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "decision": "APPROVED",
+      "reviewNote": "Identity document verified by administrator"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Reviewed submission records reviewing Admin ID (APR-09)', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.status).to.be.oneOf(['APPROVED', 'REJECTED']);
+          pm.expect(body.data.reviewedByUserId).to.be.a('string').and.not.be.empty;
+          pm.expect(body.data.reviewedAt).to.be.a('string');
+      });
+    language: text/javascript
+order: 5000
