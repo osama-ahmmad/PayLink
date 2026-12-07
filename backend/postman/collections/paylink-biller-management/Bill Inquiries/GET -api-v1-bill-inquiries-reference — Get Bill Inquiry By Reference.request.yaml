@@ -1,0 +1,22 @@
+$kind: http-request
+name: GET /api/v1/bill-inquiries/reference/:inquiryReference — Get Bill Inquiry By Reference
+description: |-
+  Owning module: BillInquiriesModule (BillInquiriesController.getInquiryByReference).
+  Requirements: FR-08, MODULE_CONTRACTS.md, ownership enforcement.
+url: "{{baseUrl}}/api/v1/bill-inquiries/reference/{{inquiryReference}}"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns bill inquiry matching unique inquiryReference', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.inquiryReference).to.eql(pm.collectionVariables.get('inquiryReference'));
+          pm.expect(body.data.billerId).to.be.a('string');
+      });
+    language: text/javascript
+order: 6000

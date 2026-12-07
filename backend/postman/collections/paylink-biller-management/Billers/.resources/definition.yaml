@@ -1,4 +1,4 @@
 $kind: collection
 id: f461cd61d3e4f85b70e46e7d
 name: Billers
-description: "Group 2 (Ahmed) — Biller catalog & service schema endpoints (pending implementation; requests will be added during Billers sprint)."
+description: "Group 2 (Ahmed) — Biller Management (Admin) and Biller Catalog (Customer/Agent) endpoints (FR-06, FR-07, US-08, US-09, US-10, UC-10)."

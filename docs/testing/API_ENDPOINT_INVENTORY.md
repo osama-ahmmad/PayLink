@@ -15,7 +15,7 @@
 
 ---
 
-## 1. Implemented Endpoints (21 Live Routes)
+## 1. Implemented Endpoints (33 Live Routes)
 
 ### 1.1 Infrastructure Probes (2 Routes — Outside `/api/v1`)
 
@@ -105,6 +105,31 @@ All routes below mount under `/api/v1`, return the standard `{ success: true, da
 > - **KYC Document Storage (`ASM-06` / `AMB-05`):** Per `ASM-06`, KYC submission stores validated document metadata (`documentType`, `documentReference`); binary file upload storage is not defined in the current requirements.
 > - **Audit Bridge (`FR-25`):** All privileged Identity & Administration writes invoke `AuditService.record(input, tx)` inside their ACID transaction. Because `modules/supporting/audit/` is unowned and still throws `NotImplementedException`, the Identity audit bridge logs a warning on `NotImplementedException` while re-throwing any real error; full DB audit persistence activates automatically once `AuditService.record` is implemented.
 
+### 1.4 Group 2 — Biller Management (12 Routes — Owner: Ahmed)
+
+All routes below mount under `/api/v1`, return the standard `{ success: true, data, meta? }` envelope (and `{ success: false, error: { code, message, details? }, timestamp, path }` on errors), serialize `BigInt` IDs and `DECIMAL(18, 2)` money values as strings, and serialize timestamps as ISO-8601 UTC. Covered by unit tests (`*.spec.ts`), E2E tests (`backend/test/biller-management.e2e-spec.ts`), and Postman Native Git collection (`backend/postman/collections/paylink-biller-management/`).
+
+| Module | Method & Route | Auth / Roles | Request DTO / Params | Success Status | Key Error Statuses | Requirements |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `billers` | `GET /api/v1/billers` | Bearer (`CUSTOMER`, `AGENT`, `SUPPORT`, `ADMIN`) | `ListBillersQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` (non-admin querying `DISABLED`) | `FR-06`, `FR-07`, `US-10`, `UC-10` |
+| `billers` | `GET /api/v1/billers/code/:code` | Bearer (`CUSTOMER`, `AGENT`, `SUPPORT`, `ADMIN`) | `:code` | `200 OK` | `401`, `404`, `422` (`BILLER_DISABLED`) | `FR-07`, `US-10` |
+| `billers` | `GET /api/v1/billers/:id` | Bearer (`CUSTOMER`, `AGENT`, `SUPPORT`, `ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `404`, `422` (`BILLER_DISABLED`) | `FR-06`, `FR-07`, `US-10` |
+| `billers` | `POST /api/v1/billers` | Bearer (`ADMIN`) | `CreateBillerDto` | `201 Created` | `400`, `401`, `403`, `409` (duplicate code) | `FR-06`, `US-08`, `UC-10`, `FR-25` |
+| `billers` | `PATCH /api/v1/billers/:id` | Bearer (`ADMIN`) | `:id`, `UpdateBillerDto` | `200 OK` | `400`, `401`, `403`, `404` | `FR-06`, `US-08`, `UC-10`, `FR-25` |
+| `billers` | `PATCH /api/v1/billers/:id/status` | Bearer (`ADMIN`) | `:id`, `UpdateBillerStatusDto` | `200 OK` | `400`, `401`, `403`, `404`, `409` (redundant transition) | `FR-06`, `US-09`, `UC-10`, `FR-25` |
+| `billers` | `GET /api/v1/billers/:id/schemas` | Bearer (`CUSTOMER`, `AGENT`, `SUPPORT`, `ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `404`, `422` (`BILLER_DISABLED`) | `FR-07`, `US-10`, `UC-10` |
+| `billers` | `PUT /api/v1/billers/:id/schemas` | Bearer (`ADMIN`) | `:id`, `UpdateBillerServiceSchemasDto` | `200 OK` | `400`, `401`, `403`, `404` | `FR-06`, `FR-07`, `UC-10`, `FR-25` |
+| `bill-inquiries` | `POST /api/v1/bill-inquiries` | Bearer (`CUSTOMER`, `AGENT`) | `CreateBillInquiryDto` (mandatory `billerId` per `APR-07`) | `201 Created` | `400`, `401`, `403`, `404`, `422` (`BILLER_DISABLED` / `BILLER_REJECTED`), `502`, `503`, `504` | `FR-08`, `FR-15`, `US-11`, `US-12`, `APR-07` |
+| `bill-inquiries` | `GET /api/v1/bill-inquiries/me` | Bearer (`CUSTOMER`, `AGENT`) | `ListBillInquiriesQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-08`, `APR-07` |
+| `bill-inquiries` | `GET /api/v1/bill-inquiries/reference/:inquiryReference` | Bearer (owner or `SUPPORT`/`ADMIN`) | `:inquiryReference` | `200 OK` | `401`, `403`, `404` | `FR-08`, `UC-12` |
+| `bill-inquiries` | `GET /api/v1/bill-inquiries/:id` | Bearer (owner or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-08`, `APR-07`, `UC-12` |
+
+> [!NOTE]
+> - **Audit Bridge (`FR-25`):** All privileged Biller Management writes invoke `AuditService.record(input, tx)` inside their ACID transaction via `recordBillerAudit`. Until unowned `AuditService.record` is implemented, `NotImplementedException` is logged while any real error rolls back the transaction.
+> - **Fee Preview Bridge (`FR-08`):** `BillInquiriesService.inquireBill` delegates fee calculation to Mohammed's `FeesService.calculateFeeBreakdown`. Until Group 3 `FeesModule` is merged, `NotImplementedException` is logged with a `0.00` placeholder fee tagged `feePreviewSource: 'PENDING_FEES_MODULE'` inside `inquiryData`; real fees activate automatically once `FeesService` is implemented.
+> - **External Providers (`FR-15`):** Concrete adapters for `ElectroCo` (`REST_SYNC`), `AquaCo` (`SOAP_XML`), `TopUpNet` (`REST_ASYNC`), and `NetCo` (`BATCH_CSV`) support HTTP/protocol transport via configured endpoints/env vars and explicit `mode: 'MOCK'` deterministic test doubles. Live external sandbox connectivity has not been verified because no external biller sandbox credentials/servers are provisioned in this repository.
+> - **Bill Inquiry `expiresAt` Default:** Because `bill_inquiries.expires_at` is `NOT NULL` in the applied foundation migration, inquiries default to `BILL_INQUIRY_TTL_SECONDS` (`900`s) when the external adapter does not provide an explicit expiry timestamp.
+
 ---
 
 ## 2. Partial Endpoints
@@ -122,9 +147,6 @@ The following operations are derived from `docs/requirements.md` (`FR-01`–`FR-
 | `wallets` | View wallet available balance, held balance, and ledger history | `FR-03`, `FR-05`, `US-04`, `US-05` | `CUSTOMER`, `AGENT` | **Planned** |
 | `wallets` | Simulated credit/debit card wallet top-up (`5–10,000 EGP`) | `FR-04`, `US-06`, `UC-03`, `AMB-03` | `CUSTOMER` | **Planned** |
 | `wallets` | Agent cash deposit wallet top-up (`Agent -> Customer`) | `FR-04`, `US-07`, `UC-03`, `ASM-05` | `AGENT` | **Planned** |
-| `billers` | List active billers & inspect service input schemas | `FR-07`, `US-10`, `UC-10` | `CUSTOMER`, `AGENT` | **Planned** |
-| `billers` | Create, update, and enable/disable billers & schemas | `FR-06`, `US-08`, `US-09`, `UC-10` | `ADMIN` | **Planned** |
-| `bill-inquiries` | Execute live bill inquiry (amount + fee + total due) | `FR-08`, `US-11`, `US-12`, `APR-07` | `CUSTOMER`, `AGENT` | **Planned** |
 | `payments` | Initiate bill payment with `Idempotency-Key` (personal & agent-assisted) | `FR-09`–`FR-12`, `FR-17`, `UC-01`, `UC-02` *(seq diagram shows `POST /api/v1/payments`)* | `CUSTOMER`, `AGENT` | **Planned** |
 | `payments` | Query payment status / search by reference & lifecycle history | `FR-20`, `US-25`, `UC-12` | Owner / `SUPPORT` | **Planned** |
 | `payments` | Receive TopUpNet asynchronous webhook callbacks | `FR-14`, `US-19`, `BR-BIL-04` | Webhook signature auth | **Planned** |
