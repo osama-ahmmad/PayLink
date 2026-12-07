@@ -1,0 +1,28 @@
+$kind: http-request
+name: GET /api/v1/bill-inquiries/me — List Own Bill Inquiries
+description: |-
+  Owning module: BillInquiriesModule (BillInquiriesController.listMyInquiries).
+  Requirements: FR-08, ownership isolation.
+url: "{{baseUrl}}/api/v1/bill-inquiries/me?page=1&limit=20"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns paginated list of caller own inquiries linked to Billers', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data).to.be.an('array');
+          pm.expect(body.meta).to.include.keys(['page', 'limit', 'totalItems', 'totalPages']);
+          body.data.forEach(function (inq) {
+              pm.expect(inq.id).to.be.a('string');
+              pm.expect(inq.billerId).to.be.a('string');
+              pm.expect(inq.biller).to.be.an('object');
+              pm.expect(inq.biller.id).to.eql(inq.billerId);
+          });
+      });
+    language: text/javascript
+order: 4000

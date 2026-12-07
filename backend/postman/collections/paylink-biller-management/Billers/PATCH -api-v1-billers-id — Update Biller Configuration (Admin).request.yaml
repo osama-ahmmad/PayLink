@@ -1,0 +1,37 @@
+$kind: http-request
+name: PATCH /api/v1/billers/:id — Update Biller Configuration (Admin)
+description: |-
+  Owning module: BillersModule (BillersController.updateBiller -> BillersService.updateBiller).
+  Requirements: FR-06, US-08, UC-10, FR-25.
+  Authentication: Bearer token with ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/billers/{{billerId}}"
+method: PATCH
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "ElectroCo National Electricity",
+      "rationale": "Standardized official utility display name"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Updates biller name while preserving immutable id and code', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.eql(pm.collectionVariables.get('billerId'));
+          pm.expect(body.data.name).to.eql('ElectroCo National Electricity');
+      });
+    language: text/javascript
+order: 6000

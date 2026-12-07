@@ -1,0 +1,51 @@
+$kind: http-request
+name: PUT /api/v1/billers/:id/schemas — Replace Biller Service Schemas (Admin)
+description: |-
+  Owning module: BillersModule (BillersController.replaceServiceSchemas).
+  Requirements: FR-06, FR-07, US-08, UC-10, FR-25.
+  Authentication: Bearer token with ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/billers/{{billerId}}/schemas"
+method: PUT
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "serviceSchemas": [
+        {
+          "fieldName": "meter_number",
+          "fieldLabel": "Electricity Meter Number",
+          "fieldType": "string",
+          "isRequired": true,
+          "validationRegex": "^[0-9]{8,12}$"
+        },
+        {
+          "fieldName": "branch_code",
+          "fieldLabel": "Distribution Branch Code",
+          "fieldType": "string",
+          "isRequired": false,
+          "validationRegex": "^[A-Z0-9]{2,8}$"
+        }
+      ],
+      "rationale": "Added optional distribution branch code field"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Updates biller service schemas atomically', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.serviceSchemas).to.be.an('array').with.lengthOf(2);
+      });
+    language: text/javascript
+order: 2000

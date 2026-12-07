@@ -1,0 +1,34 @@
+$kind: http-request
+name: POST /api/v1/bill-inquiries — Negative Invalid Schema Input 400
+description: |-
+  Owning module: BillInquiriesModule + BillerSchemaValidationService.
+  Negative test verifying inquiry inputs failing the biller's service schema validation return 400 VALIDATION_ERROR.
+url: "{{baseUrl}}/api/v1/bill-inquiries"
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "billerId": "{{billerId}}",
+      "billReference": "INVALID",
+      "parameters": {
+        "meter_number": "INVALID"
+      }
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 400 Bad Request', function () {
+          pm.response.to.have.status(400);
+      });
+
+      pm.test('Returns standard VALIDATION_ERROR envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.code).to.eql('VALIDATION_ERROR');
+      });
+    language: text/javascript
+order: 2000
