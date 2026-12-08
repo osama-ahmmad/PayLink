@@ -1,0 +1,23 @@
+$kind: http-request
+name: GET /api/v1/payments/:id/history — Get Payment State Transition History
+description: |-
+  Owning module: PaymentsModule (PaymentsController.getStateHistory -> PaymentsService.getPaymentStateHistory).
+  Requirements: FR-11, FR-20, UC-12.
+url: "{{baseUrl}}/api/v1/payments/{{paymentId}}/history"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns ordered PaymentStateHistory entries starting with INITIATED', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data).to.be.an('array').and.not.be.empty;
+          pm.expect(body.data[0].fromStatus).to.eql(null);
+          pm.expect(body.data[0].toStatus).to.eql('INITIATED');
+      });
+    language: text/javascript
+order: 8000

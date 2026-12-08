@@ -1,0 +1,61 @@
+$kind: http-request
+name: POST /api/v1/payments — Initiate Bill Payment
+description: |-
+  Owning module: PaymentsModule (PaymentsController.initiatePayment -> PaymentsService.initiatePayment).
+  Requirements: FR-09, FR-10, FR-11, FR-12, UC-01, UC-02.
+  Authentication: Bearer token with CUSTOMER or AGENT role (`{{accessToken}}`).
+  Headers: `Idempotency-Key` is mandatory (8-128 characters).
+  Expected success: HTTP 200 (COMPLETED / REFUNDED) or HTTP 202 (UNKNOWN / SENT_TO_BILLER async / INITIATED awaiting OTP).
+url: "{{baseUrl}}/api/v1/payments"
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+  - key: Idempotency-Key
+    value: "{{idempotencyKey}}"
+body:
+  type: json
+  content: |-
+    {
+      "billerId": "{{billerId}}",
+      "billReference": "MTR-2026-0001",
+      "billAmount": "350.00"
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      if (!pm.environment.get('idempotencyKey')) {
+          pm.environment.set('idempotencyKey', 'paylink-idem-' + Date.now());
+      }
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK or 202 Accepted', function () {
+          pm.expect(pm.response.code).to.be.oneOf([200, 202]);
+      });
+
+      pm.test('Response follows standard PayLink envelope and valid payment state', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data).to.be.an('object');
+          pm.expect(body.data.id).to.be.a('string');
+          pm.expect(body.data.paymentReference).to.be.a('string').and.not.be.empty;
+          pm.expect(body.data.billAmount).to.eql('350.00');
+          pm.expect(body.data.status).to.be.oneOf([
+              'INITIATED',
+              'SENT_TO_BILLER',
+              'COMPLETED',
+              'UNKNOWN',
+              'FAILED',
+              'REFUNDED'
+          ]);
+          pm.expect(body.data.stateHistory).to.be.an('array').and.not.be.empty;
+
+          pm.collectionVariables.set('paymentId', body.data.id);
+          pm.collectionVariables.set('paymentReference', body.data.paymentReference);
+          if (body.data.externalTransactionReference) {
+              pm.collectionVariables.set('externalTransactionReference', body.data.externalTransactionReference);
+          }
+      });
+    language: text/javascript
+order: 1000

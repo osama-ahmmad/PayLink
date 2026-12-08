@@ -1,0 +1,36 @@
+$kind: http-request
+name: PATCH /api/v1/billers/:id/status — Disable Biller (Admin)
+description: |-
+  Owning module: BillersModule (BillersController.updateBillerStatus).
+  Requirements: FR-06, US-09, UC-10, FR-25.
+  Authentication: Bearer token with ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/billers/{{billerId}}/status"
+method: PATCH
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "status": "DISABLED",
+      "rationale": "Temporarily disabled due to upstream maintenance"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Transitions biller status to DISABLED', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.status).to.eql('DISABLED');
+      });
+    language: text/javascript
+order: 7000

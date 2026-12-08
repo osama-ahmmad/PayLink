@@ -1,9 +1,16 @@
 $kind: collection
 name: PayLink — Group 4 Payment Processing (Osama)
-description: "Organizational Postman Native Git collection for Group 4 — Payment Processing (Owner: Osama; modules: payments, refunds, disputes). No endpoints are implemented yet; add requests inside each module folder as controllers are implemented."
+description: "Postman Native Git collection for Group 4 — Payment Processing (Owner: Osama; modules: payments, refunds, disputes). Covers Payment Orchestration, State Management, Agent OTP Approval, Webhook Callbacks, Retries, Completed-Payment Refunds, and Independent Dispute Tickets."
 auth:
   type: bearer
   credentials:
     token: "{{accessToken}}"
 variables:
   baseUrl: http://localhost:3000
+  billerId: "1"
+  billerCode: TOPUPNET
+  paymentId: ""
+  paymentReference: ""
+  externalTransactionReference: ""
+  refundId: ""
+  disputeId: ""

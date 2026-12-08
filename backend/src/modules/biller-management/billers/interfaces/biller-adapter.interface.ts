@@ -1,3 +1,5 @@
+import type { BillerProtocol } from '../../../../common/enums/domain.enums.js';
+
 /**
  * Hexagonal port for external utility biller adapters (FR-15, NFR-MOD-01, NFR-RESI-01).
  *
@@ -24,12 +26,50 @@ export interface BillerPaymentResponse {
   readonly reason?: string;
 }
 
+export interface BillerAdapterRequestContext {
+  readonly billerCode?: string;
+  readonly protocol?: BillerProtocol;
+  readonly endpointConfig?: Record<string, unknown>;
+  readonly parameters?: Record<string, string | number | boolean>;
+}
+
+export interface BillerHttpResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly text: () => Promise<string>;
+}
+
+export interface BillerHttpTransport {
+  fetch(
+    url: string,
+    init: {
+      method: string;
+      headers?: Record<string, string>;
+      body?: string;
+      signal?: AbortSignal;
+    },
+  ): Promise<BillerHttpResponse>;
+}
+
+export const BILLER_HTTP_TRANSPORT = Symbol('BILLER_HTTP_TRANSPORT');
+
 export interface BillerAdapter {
+  readonly protocol?: BillerProtocol;
   supports(billerCode: string): boolean;
-  inquireBill(accountReference: string): Promise<BillerInquiryResult>;
+  inquireBill(
+    accountReference: string,
+    context?: BillerAdapterRequestContext,
+  ): Promise<BillerInquiryResult>;
   executePayment(
     request: BillerPaymentExecutionRequest,
+    context?: BillerAdapterRequestContext,
   ): Promise<BillerPaymentResponse>;
-  queryPaymentStatus(paymentReference: string): Promise<BillerPaymentResponse>;
-  notifyCancellation(paymentReference: string): Promise<boolean>;
+  queryPaymentStatus(
+    paymentReference: string,
+    context?: BillerAdapterRequestContext,
+  ): Promise<BillerPaymentResponse>;
+  notifyCancellation(
+    paymentReference: string,
+    context?: BillerAdapterRequestContext,
+  ): Promise<boolean>;
 }

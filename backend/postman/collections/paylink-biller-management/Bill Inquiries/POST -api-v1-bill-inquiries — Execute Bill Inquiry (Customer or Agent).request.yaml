@@ -1,0 +1,47 @@
+$kind: http-request
+name: POST /api/v1/bill-inquiries — Execute Bill Inquiry (Customer or Agent)
+description: |-
+  Owning module: BillInquiriesModule (BillInquiriesController.inquireBill -> BillInquiriesService.inquireBill).
+  Requirements: FR-08, US-11, US-12, APR-07.
+  Authentication: Bearer token with CUSTOMER or AGENT role (`{{accessToken}}`).
+  Verifies mandatory Biller linkage (`billerId` & embedded `biller`) and exact DECIMAL(18, 2) strings.
+url: "{{baseUrl}}/api/v1/bill-inquiries"
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "billerId": "{{billerId}}",
+      "billReference": "1234567890",
+      "parameters": {
+        "meter_number": "1234567890"
+      }
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 201 Created', function () {
+          pm.response.to.have.status(201);
+      });
+
+      pm.test('Inquiry references mandatory Biller with exact decimal breakdown (APR-07, FR-08)', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.be.a('string').and.match(/^[1-9]\d*$/);
+          pm.expect(body.data.billerId).to.eql(pm.collectionVariables.get('billerId'));
+          pm.expect(body.data.biller).to.be.an('object');
+          pm.expect(body.data.biller.id).to.eql(body.data.billerId);
+          pm.expect(body.data.inquiryReference).to.be.a('string');
+          pm.expect(body.data.outstandingAmount).to.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.feeAmount).to.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.totalDue).to.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.status).to.eql('ACTIVE');
+
+          pm.collectionVariables.set('inquiryId', body.data.id);
+          pm.collectionVariables.set('inquiryReference', body.data.inquiryReference);
+      });
+    language: text/javascript
+order: 1000

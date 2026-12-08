@@ -1,0 +1,42 @@
+$kind: http-request
+name: POST /api/v1/billers — Negative Customer Forbidden 403
+description: |-
+  Owning module: BillersModule + RolesGuard.
+  Negative test verifying customers cannot create billers (HTTP 403 FORBIDDEN).
+url: "{{baseUrl}}/api/v1/billers"
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "code": "UNAUTHORIZED_BILLER",
+      "name": "Unauthorized Attempt",
+      "category": "Electricity",
+      "protocol": "REST_SYNC",
+      "endpointConfig": { "mode": "MOCK" },
+      "serviceSchemas": [
+        {
+          "fieldName": "meter_number",
+          "fieldLabel": "Meter Number",
+          "fieldType": "string",
+          "isRequired": true
+        }
+      ]
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 403 Forbidden', function () {
+          pm.response.to.have.status(403);
+      });
+
+      pm.test('Returns standard FORBIDDEN error envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.code).to.eql('FORBIDDEN');
+      });
+    language: text/javascript
+order: 2000

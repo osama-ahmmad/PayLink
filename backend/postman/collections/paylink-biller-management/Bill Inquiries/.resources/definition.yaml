@@ -1,4 +1,4 @@
 $kind: collection
 id: 2d21172e423fdb49d73f959b
 name: Bill Inquiries
-description: "Group 2 (Ahmed) — Live bill inquiry endpoints (pending implementation; requests will be added during Bill Inquiries sprint)."
+description: "Group 2 (Ahmed) — Live Bill Inquiry execution, listing, and ownership-enforced retrieval endpoints (FR-08, US-11, US-12, APR-07)."

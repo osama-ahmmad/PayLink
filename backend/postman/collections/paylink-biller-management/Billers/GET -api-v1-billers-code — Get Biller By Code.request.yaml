@@ -1,0 +1,23 @@
+$kind: http-request
+name: GET /api/v1/billers/code/:code — Get Biller By Code
+description: |-
+  Owning module: BillersModule (BillersController.getBillerByCode).
+  Requirements: FR-07, US-10.
+url: "{{baseUrl}}/api/v1/billers/code/{{billerCode}}"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns matching biller with required fields', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.be.a('string');
+          pm.expect(body.data.code).to.eql(pm.collectionVariables.get('billerCode'));
+          pm.expect(body.data.serviceSchemas).to.be.an('array');
+      });
+    language: text/javascript
+order: 4000

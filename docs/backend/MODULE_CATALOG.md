@@ -45,8 +45,8 @@
 
 | Module | Path (`backend/src/...`) | Primary Prisma Models | Traceable Requirements | DTOs / Interfaces / Policies | Dependencies | Planned Authorization | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **billers** | `modules/biller-management/billers/` | `Biller`, `BillerServiceSchema` | `FR-06`, `FR-07`, `FR-15`, `US-08..10`, `UC-10` | `CreateBillerDto`, `BillerAdapter` port | `PrismaModule`, `AuditModule` | `CUSTOMER`/`AGENT` (catalog read); `ADMIN` (manage) | Foundation Ready |
-| **bill-inquiries** | `modules/biller-management/bill-inquiries/` | `BillInquiry` | `FR-08`, `US-11`, `US-12`, `APR-07` | `CreateBillInquiryDto` | `PrismaModule`, `BillersModule`, `FeesModule` | `CUSTOMER`, `AGENT` | Foundation Ready |
+| **billers** | `modules/biller-management/billers/` | `Biller`, `BillerServiceSchema` | `FR-06`, `FR-07`, `FR-15`, `US-08..10`, `UC-10`, `BR-BIL-01`, `BR-BIL-03` | `CreateBillerDto`, `UpdateBillerDto`, `UpdateBillerStatusDto`, `UpdateBillerServiceSchemasDto`, `ListBillersQueryDto`, `BillerSchemaValidationService`, `BillerAdapter` port + `ElectroCoAdapter`, `AquaCoAdapter`, `TopUpNetAdapter`, `NetCoAdapter`, `BillerAdapterFactory` | `PrismaModule`, `AuditModule` | `CUSTOMER`/`AGENT`/`SUPPORT` (active catalog & schema read); `ADMIN` (create/update/status/schemas & full listing) | **Implemented** |
+| **bill-inquiries** | `modules/biller-management/bill-inquiries/` | `BillInquiry` | `FR-08`, `US-11`, `US-12`, `APR-07`, `UC-01`, `UC-02` | `CreateBillInquiryDto`, `ListBillInquiriesQueryDto`, `BillInquiryResponseDto`, `PaymentInquiryContextDto` (`validateInquiryForPayment`, `markInquiryConsumed`) | `PrismaModule`, `BillersModule`, `FeesModule` | `CUSTOMER`, `AGENT` (create & list own); Owner or `SUPPORT`/`ADMIN` (read by ID/reference) | **Implemented** |
 
 ---
 
@@ -75,9 +75,9 @@
 
 | Module | Path (`backend/src/...`) | Primary Prisma Models | Traceable Requirements | DTOs / Interfaces / Policies | Dependencies | Planned Authorization | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **payments** | `modules/payment-processing/payments/` | `Payment`, `PaymentStateHistory`, `PaymentCallback`, `AgentPaymentApproval` | `FR-09..15`, `FR-17`, `FR-20`, `UC-01`, `UC-02`, `UC-04`, `UC-05` | `InitiatePaymentDto`, `ProcessBillerCallbackDto`, `PaymentStateMachine` | `PrismaModule`, `UsersModule`, `WalletsModule`, `LedgerModule`, `BillersModule`, `BillInquiriesModule`, `FeesModule`, `FraudModule`, `AuditModule`, `NotificationsModule` | `CUSTOMER`, `AGENT` (pay); `SUPPORT` (search); Webhook signature | Foundation + State Machine Tested |
-| **refunds** | `modules/payment-processing/refunds/` | `RefundTransaction` | `FR-27`, `BR-REF-01`, `AMB-01`, `UC-06` | `CreateCompletedPaymentRefundDto` | `PrismaModule`, `PaymentsModule`, `LedgerModule`, `BillersModule`, `AuditModule`, `NotificationsModule` | `SUPPORT` (execute approved refund) | Foundation Ready |
-| **disputes** | `modules/payment-processing/disputes/` | `DisputeTicket` | `FR-27`, `US-28`, `UC-06`, `APR-04` | `OpenDisputeTicketDto`, `ResolveDisputeTicketDto` | `PrismaModule`, `PaymentsModule`, `RefundsModule`, `AuditModule`, `NotificationsModule` | `CUSTOMER` (open); `SUPPORT`/`ADMIN` (review — see `DEC-11`) | Foundation Ready |
+| **payments** | `modules/payment-processing/payments/` | `Payment`, `PaymentStateHistory`, `PaymentCallback`, `AgentPaymentApproval` | `FR-09..15`, `FR-17`, `FR-20`, `UC-01`, `UC-02`, `UC-04`, `UC-05` | `InitiatePaymentDto`, `ApproveAgentPaymentOtpDto`, `ProcessBillerCallbackDto`, `ReceiveBillerCallbackBodyDto`, `ListPaymentsQueryDto`, `PaymentStateMachine`, `payment-retry.policy` | `PrismaModule`, `UsersModule`, `LimitsModule`, `WalletsModule`, `LedgerModule`, `BillersModule`, `BillInquiriesModule`, `FeesModule`, `FraudModule`, `AuditModule`, `NotificationsModule` | `CUSTOMER`, `AGENT` (pay/OTP); Owner/`SUPPORT`/`ADMIN` (search/history); `@Public()` + signature verifier (callbacks); `SUPPORT`/`ADMIN` (retries/hold-release) | **Implemented & Tested** |
+| **refunds** | `modules/payment-processing/refunds/` | `RefundTransaction` | `FR-27`, `BR-REF-01`, `AMB-01`, `UC-06` | `CreateCompletedPaymentRefundDto`, `ListRefundsQueryDto`, `RefundTransactionDto` | `PrismaModule`, `PaymentsModule`, `LedgerModule`, `BillersModule`, `AuditModule`, `NotificationsModule` | `SUPPORT`/`ADMIN` (execute/list); Owner/`SUPPORT`/`ADMIN` (read) | **Implemented & Tested** |
+| **disputes** | `modules/payment-processing/disputes/` | `DisputeTicket` | `FR-27`, `US-28`, `UC-06`, `APR-04`, `DEC-09`, `DEC-11` | `OpenDisputeTicketDto`, `ResolveDisputeTicketDto`, `ListDisputesQueryDto`, `DisputeTicketDto` | `PrismaModule`, `PaymentsModule`, `RefundsModule`, `AuditModule`, `NotificationsModule` | `CUSTOMER` (open/list own); `SUPPORT`/`ADMIN` (list/approve/reject — see `DEC-11`) | **Implemented & Tested** |
 
 ---
 
@@ -96,6 +96,7 @@
 ## 3. Team Ownership & API Testing Matrix
 
 > `app` (`GET /`), `health` (`GET /health/db`), **Group 1 — Identity & Administration** (`auth`, `users`, `kyc`, `limits`), and **Group 3 — Wallet & Financial Management** (`wallets`, `ledger`, `fees`) under `/api/v1/...` have implemented HTTP endpoints and Postman collections. API tester assignments remain **Unassigned** until confirmed by the team.
+> `app` (`GET /`), `health` (`GET /health/db`), **Group 1 — Identity & Administration** (`auth`, `users`, `kyc`, `limits`), **Group 2 — Biller Management** (`billers`, `bill-inquiries`), and **Group 4 — Payment Processing** (`payments`, `refunds`, `disputes`) under `/api/v1/...` have implemented HTTP endpoints and Postman collections. API tester assignments remain **Unassigned** until confirmed by the team.
 
 | Group | Module | Backend Owner | API Tester | Postman Collection Path | Implementation Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -105,15 +106,15 @@
 | Group 1 — Identity & Admin | `users` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Users/` | **Implemented & Tested** |
 | Group 1 — Identity & Admin | `kyc` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/KYC/` | **Implemented & Tested** |
 | Group 1 — Identity & Admin | `limits` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Admin Limits/` | **Implemented & Tested** |
-| Group 2 — Biller Management | `billers` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Billers/` *(folders ready; endpoints planned)* | Ready for Sprint |
-| Group 2 — Biller Management | `bill-inquiries` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Bill Inquiries/` *(folders ready; endpoints planned)* | Ready for Sprint |
-| Group 3 — Wallet & Financial | `wallets` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/` (`Wallets/`, `Funding/`, `Agent Wallet/`) | **Implemented & Tested** |
-| Group 3 — Wallet & Financial | `ledger` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Ledger/` | **Implemented & Tested** |
-| Group 3 — Wallet & Financial | `fees` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Fees/` | **Implemented & Tested** |
+| Group 2 — Biller Management | `billers` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Billers/` & `Service Schemas/` | **Implemented** |
+| Group 2 — Biller Management | `bill-inquiries` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Bill Inquiries/` | **Implemented** |
+| Group 3 — Wallet & Financial | `wallets` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Wallets/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 3 — Wallet & Financial | `ledger` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Ledger/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 3 — Wallet & Financial | `fees` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Fees/` *(folders ready; endpoints planned)* | Ready for Sprint |
 | Group 3 — Wallet & Financial | `reconciliation` | **Mohammed** *(Provisional — confirmation pending)* | Unassigned | `backend/postman/collections/paylink-wallet-financial/Reconciliation/` *(folders ready; endpoints planned)* | Ready for Sprint |
-| Group 4 — Payment Processing | `payments` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Payments/` *(folders ready; endpoints planned)* | Ready + State Machine Tested |
-| Group 4 — Payment Processing | `refunds` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Refunds/` *(folders ready; endpoints planned)* | Ready for Sprint |
-| Group 4 — Payment Processing | `disputes` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Disputes/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 4 — Payment Processing | `payments` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/{Payments,Callbacks,Retries}/` | **Implemented & Tested** |
+| Group 4 — Payment Processing | `refunds` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Refunds/` | **Implemented & Tested** |
+| Group 4 — Payment Processing | `disputes` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Disputes/` | **Implemented & Tested** |
 | Supporting (Cross-Cutting) | `audit` | *Pending Team Assignment* | Unassigned | *(Planned — no endpoints yet)* | Foundation Ready |
 | Supporting (Cross-Cutting) | `fraud` | *Pending Team Assignment* | Unassigned | *(Planned — cross-cutting service)* | Ready for Sprint |
 | Supporting (Cross-Cutting) | `notifications` | *Pending Team Assignment* | Unassigned | *(Planned — no endpoints yet)* | Foundation Ready |

@@ -1,9 +1,13 @@
 $kind: collection
 name: PayLink — Group 2 Biller Management (Ahmed)
-description: "Organizational Postman Native Git collection for Group 2 — Biller Management (Owner: Ahmed; modules: billers, bill-inquiries). No endpoints are implemented yet; add requests inside each module folder as controllers are implemented."
+description: "Postman Native Git collection for Group 2 — Biller Management (Owner: Ahmed; modules: billers, bill-inquiries). Covers Biller Management, Biller Catalog, Service Schemas, and Bill Inquiries with JavaScript pm.test assertions."
 auth:
   type: bearer
   credentials:
     token: "{{accessToken}}"
 variables:
   baseUrl: http://localhost:3000
+  billerId: ""
+  billerCode: "ELECTROCO"
+  inquiryId: ""
+  inquiryReference: ""

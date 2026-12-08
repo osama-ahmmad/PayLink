@@ -1,0 +1,36 @@
+$kind: http-request
+name: POST /api/v1/disputes — Open Dispute Ticket (Customer)
+description: |-
+  Owning module: DisputesModule (DisputesController.openDispute -> DisputesService.openDispute).
+  Requirements: FR-27, US-28, UC-06, APR-04, DEC-09.
+  Authentication: Bearer token with CUSTOMER role (`{{accessToken}}`).
+url: "{{baseUrl}}/api/v1/disputes"
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "paymentId": "{{paymentId}}",
+      "reason": "Entered wrong utility meter number during payment"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 201 Created', function () {
+          pm.response.to.have.status(201);
+      });
+
+      pm.test('Dispute starts in PENDING_SUPPORT_REVIEW with null reviewer', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.be.a('string');
+          pm.expect(body.data.status).to.eql('PENDING_SUPPORT_REVIEW');
+          pm.expect(body.data.reviewedByUserId).to.eql(null);
+
+          pm.collectionVariables.set('disputeId', body.data.id);
+      });
+    language: text/javascript
+order: 1000

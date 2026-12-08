@@ -1,0 +1,31 @@
+$kind: http-request
+name: POST /api/v1/payments/retries/process-due — Process Due UNKNOWN Retries (Support/Admin)
+description: |-
+  Owning module: PaymentsModule (PaymentsController.processDueRetries -> PaymentsService.processDueUnknownRetries).
+  Requirements: FR-13, BR-BIL-02, UC-05 (1m / 5m / 15m schedule; max 3 attempts).
+  Authentication: Bearer token with SUPPORT or ADMIN role (`{{adminAccessToken}}`).
+url: "{{baseUrl}}/api/v1/payments/retries/process-due"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns deterministic retry batch counters', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.processed).to.be.a('number');
+          pm.expect(body.data.completed).to.be.a('number');
+          pm.expect(body.data.refunded).to.be.a('number');
+          pm.expect(body.data.rescheduled).to.be.a('number');
+          pm.expect(body.data.exhausted).to.be.a('number');
+          pm.expect(body.data.failed).to.be.a('number');
+      });
+    language: text/javascript
+order: 2000

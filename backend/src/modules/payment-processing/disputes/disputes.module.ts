@@ -4,6 +4,7 @@ import { AuditModule } from '../../supporting/audit/audit.module.js';
 import { NotificationsModule } from '../../supporting/notifications/notifications.module.js';
 import { PaymentsModule } from '../payments/payments.module.js';
 import { RefundsModule } from '../refunds/refunds.module.js';
+import { DisputesController } from './disputes.controller.js';
 import { DisputesService } from './disputes.service.js';
 
 @Module({
@@ -14,6 +15,7 @@ import { DisputesService } from './disputes.service.js';
     AuditModule,
     NotificationsModule,
   ],
+  controllers: [DisputesController],
   providers: [DisputesService],
   exports: [DisputesService],
 })

@@ -1,0 +1,34 @@
+$kind: http-request
+name: POST /api/v1/bill-inquiries — Negative Missing Biller 404
+description: |-
+  Owning module: BillInquiriesModule + BillersService.
+  Negative test verifying every BillInquiry requires an existing Biller (APR-07 -> HTTP 404 RESOURCE_NOT_FOUND).
+url: "{{baseUrl}}/api/v1/bill-inquiries"
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "billerId": "999999999",
+      "billReference": "1234567890",
+      "parameters": {
+        "meter_number": "1234567890"
+      }
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 404 Not Found', function () {
+          pm.response.to.have.status(404);
+      });
+
+      pm.test('Returns standard RESOURCE_NOT_FOUND error envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.code).to.eql('RESOURCE_NOT_FOUND');
+      });
+    language: text/javascript
+order: 3000
