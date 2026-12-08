@@ -1,0 +1,39 @@
+$kind: http-request
+name: PUT /api/v1/fees — Upsert Biller Fee Configuration (Admin)
+description: |-
+  Owning module: FeesModule (FeesController.upsertFeeConfiguration).
+  Requirements: FR-16, FR-24, US-30, UC-11, DEC-01.
+  Appends a new active FeeConfiguration version without rewriting historical configs or past transaction fee snapshots.
+url: "{{baseUrl}}/api/v1/fees"
+method: PUT
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "billerId": "{{billerId}}",
+      "feeType": "FIXED",
+      "fixedAmount": "2.50"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns saved FeeConfiguration with exact decimal string', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.be.a('string').and.match(/^[1-9]\d*$/);
+          pm.expect(body.data.feeType).to.eql('FIXED');
+          pm.expect(body.data.fixedAmount).to.eql('2.50');
+      });
+    language: text/javascript
+order: 2000

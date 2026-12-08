@@ -1,0 +1,39 @@
+$kind: http-request
+name: POST /api/v1/wallets/me/top-ups/card — Negative Card Declined 422
+description: |-
+  Verifies deterministic simulated card decline (4000-0000-0000-0002, ASM-04) returns 422 without crediting wallet balance.
+url: "{{baseUrl}}/api/v1/wallets/me/top-ups/card"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+  - key: Idempotency-Key
+    value: "card-decline-{{$guid}}"
+body:
+  type: json
+  content: |-
+    {
+      "amount": "100.00",
+      "cardPan": "4000-0000-0000-0002",
+      "expiryMonth": 12,
+      "expiryYear": 2030,
+      "cvv": "123"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 422 Unprocessable Entity', function () {
+          pm.response.to.have.status(422);
+      });
+
+      pm.test('Declined card returns safe error envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.message).to.include('declined');
+      });
+    language: text/javascript
+order: 2000

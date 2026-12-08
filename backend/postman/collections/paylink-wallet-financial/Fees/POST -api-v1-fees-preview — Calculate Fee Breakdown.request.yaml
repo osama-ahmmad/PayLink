@@ -1,0 +1,45 @@
+$kind: http-request
+name: POST /api/v1/fees/preview — Calculate Fee & Agent Commission Breakdown
+description: |-
+  Owning module: FeesModule (FeesController.calculateFeePreview).
+  Requirements: FR-16, FR-17, BR-FEE-01..05, DEC-01.
+url: "{{baseUrl}}/api/v1/fees/preview"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "billerId": "{{billerId}}",
+      "billAmount": "350.00",
+      "isAgentAssisted": true
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Breakdown preserves exact decimal addition totalAmount = billAmount + serviceFee', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.billAmount).to.eql('350.00');
+          pm.expect(body.data.serviceFee).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.agentCommission).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.totalAmount).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.promoApplied).to.be.a('boolean');
+
+          const billCents = Math.round(Number(body.data.billAmount) * 100);
+          const feeCents = Math.round(Number(body.data.serviceFee) * 100);
+          const totalCents = Math.round(Number(body.data.totalAmount) * 100);
+          pm.expect(totalCents).to.eql(billCents + feeCents);
+      });
+    language: text/javascript
+order: 4000

@@ -1,0 +1,47 @@
+$kind: http-request
+name: POST /api/v1/wallets/me/top-ups/card — Simulated Card Top-Up (Approved)
+description: |-
+  Owning module: WalletsModule (WalletsController.topUpBySimulatedCard).
+  Requirements: FR-04, FR-05, US-06, UC-03, AMB-03, ASM-04.
+  Test card 4111-1111-1111-1111 succeeds deterministically and credits AVAILABLE balance via TOP_UP_CARD journal.
+url: "{{baseUrl}}/api/v1/wallets/me/top-ups/card"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+  - key: Idempotency-Key
+    value: "card-topup-{{$guid}}"
+body:
+  type: json
+  content: |-
+    {
+      "amount": "500.00",
+      "cardPan": "4111-1111-1111-1111",
+      "expiryMonth": 12,
+      "expiryYear": 2030,
+      "cvv": "123"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Card top-up completes atomically and preserves exact decimal accounting', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.funding.status).to.eql('COMPLETED');
+          pm.expect(body.data.funding.transactionType).to.eql('SIMULATED_CARD');
+          pm.expect(body.data.funding.amount).to.eql('500.00');
+          pm.expect(body.data.funding.sourceWalletId).to.eql(null);
+          pm.expect(body.data.journalReferenceNumber).to.be.a('string').and.not.be.empty;
+          pm.expect(body.data.walletBalance.availableBalance).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.walletBalance.heldBalance).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+      });
+    language: text/javascript
+order: 1000

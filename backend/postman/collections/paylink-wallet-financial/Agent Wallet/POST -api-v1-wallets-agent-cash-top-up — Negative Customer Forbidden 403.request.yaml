@@ -1,0 +1,36 @@
+$kind: http-request
+name: POST /api/v1/wallets/agent/cash-top-up — Negative Customer Forbidden 403
+description: |-
+  Verifies CUSTOMER accounts cannot invoke agent cash top-up endpoints (NFR-SEC-01, FR-04).
+url: "{{baseUrl}}/api/v1/wallets/agent/cash-top-up"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+  - key: Idempotency-Key
+    value: "forb-agent-{{$guid}}"
+body:
+  type: json
+  content: |-
+    {
+      "customerPhoneNumber": "{{targetCustomerPhone}}",
+      "amount": "100.00"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 403 Forbidden', function () {
+          pm.response.to.have.status(403);
+      });
+
+      pm.test('Returns FORBIDDEN error envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.code).to.eql('FORBIDDEN');
+      });
+    language: text/javascript
+order: 2000

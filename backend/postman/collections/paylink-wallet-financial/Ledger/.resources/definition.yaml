@@ -1,4 +1,4 @@
 $kind: collection
 id: 96d22d8754c1268619fd7a72
 name: Ledger
-description: "Group 3 (Mohammed) — Double-entry ledger & daily operational totals endpoints (pending implementation; requests will be added during Ledger sprint)."
+description: "Group 3 (Mohammed) — Double-Entry Ledger read-only admin daily operational totals and authorization verification (FR-05, FR-28, US-32)."

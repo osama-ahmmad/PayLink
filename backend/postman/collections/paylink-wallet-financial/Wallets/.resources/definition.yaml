@@ -1,4 +1,4 @@
 $kind: collection
 id: b91b5563a82497de6934db0f
 name: Wallets
-description: "Group 3 (Mohammed) — Wallet balance, history & top-up endpoints (pending implementation; requests will be added during Wallets sprint)."
+description: "Group 3 (Mohammed) — Wallet Management: own balance, ledger transactions, wallet lookup, and IDOR/authorization checks (FR-03, FR-05, US-04, US-05)."

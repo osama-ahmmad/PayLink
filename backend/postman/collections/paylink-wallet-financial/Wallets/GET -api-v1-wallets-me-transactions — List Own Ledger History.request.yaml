@@ -1,0 +1,35 @@
+$kind: http-request
+name: GET /api/v1/wallets/me/transactions — List Own Ledger History
+description: |-
+  Owning module: WalletsModule -> LedgerService.listWalletEntries.
+  Requirements: FR-03, FR-05, US-05.
+  Authentication: Bearer token (`CUSTOMER` or `AGENT`).
+url: "{{baseUrl}}/api/v1/wallets/me/transactions?page=1&limit=20"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns paginated immutable ledger entries with exact decimal strings', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data).to.be.an('array');
+          pm.expect(body.meta).to.be.an('object');
+          pm.expect(body.meta.page).to.eql(1);
+          pm.expect(body.meta.limit).to.eql(20);
+          body.data.forEach(function (entry) {
+              pm.expect(entry.entryId).to.be.a('string').and.match(/^[1-9]\d*$/);
+              pm.expect(entry.amount).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+              pm.expect(['DEBIT', 'CREDIT']).to.include(entry.entrySide);
+              pm.expect(entry.currency).to.eql('EGP');
+          });
+      });
+    language: text/javascript
+order: 2000

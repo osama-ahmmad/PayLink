@@ -1,0 +1,23 @@
+$kind: http-request
+name: GET /api/v1/wallets/me — Negative Unauthenticated 401
+description: |-
+  Verifies BearerAuthGuard rejects unauthenticated wallet balance queries with 401 Unauthorized (NFR-SEC-01).
+url: "{{baseUrl}}/api/v1/wallets/me"
+method: GET
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 401 Unauthorized', function () {
+          pm.response.to.have.status(401);
+      });
+
+      pm.test('Returns safe error envelope without leaking internals', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.code).to.eql('UNAUTHORIZED');
+          pm.expect(body.timestamp).to.be.a('string');
+      });
+    language: text/javascript
+order: 1500

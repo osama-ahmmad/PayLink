@@ -1,0 +1,26 @@
+$kind: http-request
+name: GET /api/v1/fees/billers/:billerId — Get Active Fee Configuration By Biller
+description: |-
+  Owning module: FeesModule (FeesController.getActiveFeeConfiguration).
+  Requirements: FR-16, US-11.
+url: "{{baseUrl}}/api/v1/fees/billers/{{billerId}}"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns active fee configuration for biller', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.billerId).to.eql(pm.collectionVariables.get('billerId'));
+          pm.expect(['FIXED', 'PERCENTAGE', 'TIERED']).to.include(body.data.feeType);
+      });
+    language: text/javascript
+order: 3000

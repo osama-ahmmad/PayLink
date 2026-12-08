@@ -1,0 +1,43 @@
+$kind: http-request
+name: POST /api/v1/wallets/agent/cash-top-up — Agent Cash Deposit Top-Up
+description: |-
+  Owning module: WalletsModule (WalletsController.topUpByAgentCash).
+  Requirements: FR-04, FR-05, US-07, UC-03, ASM-05, AMB-03, AMB-04, DEC-08.
+  Authentication: Bearer token with AGENT role (`{{agentAccessToken}}`).
+url: "{{baseUrl}}/api/v1/wallets/agent/cash-top-up"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{agentAccessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+  - key: Idempotency-Key
+    value: "agent-cash-{{$guid}}"
+body:
+  type: json
+  content: |-
+    {
+      "customerPhoneNumber": "{{targetCustomerPhone}}",
+      "amount": "250.00"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Closed-loop AGENT_CASH transfer records distinct source and destination wallets', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.funding.transactionType).to.eql('AGENT_CASH');
+          pm.expect(body.data.funding.status).to.eql('COMPLETED');
+          pm.expect(body.data.funding.amount).to.eql('250.00');
+          pm.expect(body.data.funding.sourceWalletId).to.be.a('string').and.match(/^[1-9]\d*$/);
+          pm.expect(body.data.funding.sourceWalletId).to.not.eql(body.data.funding.walletId);
+          pm.expect(body.data.walletBalance.availableBalance).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+      });
+    language: text/javascript
+order: 1000

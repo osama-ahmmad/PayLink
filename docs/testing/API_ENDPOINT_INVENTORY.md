@@ -105,6 +105,26 @@ All routes below mount under `/api/v1`, return the standard `{ success: true, da
 > - **KYC Document Storage (`ASM-06` / `AMB-05`):** Per `ASM-06`, KYC submission stores validated document metadata (`documentType`, `documentReference`); binary file upload storage is not defined in the current requirements.
 > - **Audit Bridge (`FR-25`):** All privileged Identity & Administration writes invoke `AuditService.record(input, tx)` inside their ACID transaction. Because `modules/supporting/audit/` is unowned and still throws `NotImplementedException`, the Identity audit bridge logs a warning on `NotImplementedException` while re-throwing any real error; full DB audit persistence activates automatically once `AuditService.record` is implemented.
 
+### 1.4 Group 3 — Wallet & Financial Management (14 Routes — Owner: Mohammed)
+
+All routes below mount under `/api/v1`, return the standard `{ success: true, data, meta? }` envelope, serialize `BigInt` IDs and `DECIMAL(18, 2)` / `DECIMAL(5, 2)` values as exact strings, and enforce double-entry ledger balance invariants and PostgreSQL immutability triggers. Covered by unit tests (`*.spec.ts`), E2E tests (`backend/test/wallet-financial.e2e-spec.ts`), and Postman Native Git collection (`backend/postman/collections/paylink-wallet-financial/`).
+
+| Module | Method & Route | Auth / Roles | Request DTO / Params / Headers | Success Status | Key Error Statuses | Requirements |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `wallets` | `GET /api/v1/wallets/me` | Bearer (`CUSTOMER`, `AGENT`) | — | `200 OK` | `401`, `403`, `404` | `FR-03`, `FR-05`, `US-04`, `APR-05`, `DEC-05` |
+| `wallets` | `GET /api/v1/wallets/me/transactions` | Bearer (`CUSTOMER`, `AGENT`) | `ListLedgerEntriesQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403`, `404` | `FR-03`, `FR-05`, `US-05` |
+| `wallets` | `GET /api/v1/wallets/me/fundings` | Bearer (`CUSTOMER`, `AGENT`) | `ListWalletFundingsQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403`, `404` | `FR-03`, `FR-04`, `UC-03` |
+| `wallets` | `POST /api/v1/wallets/me/top-ups/card` | Bearer (`CUSTOMER`, `AGENT`) | `Idempotency-Key` header, `SimulatedCardTopUpDto` | `200 OK` | `400`, `401`, `403`, `409`, `422` | `FR-04`, `FR-05`, `US-06`, `UC-03`, `AMB-03`, `ASM-04` |
+| `wallets` | `POST /api/v1/wallets/agent/cash-top-up` | Bearer (`AGENT`) | `Idempotency-Key` header, `AgentCashTopUpDto` | `200 OK` | `400`, `401`, `403`, `404`, `409`, `422` | `FR-04`, `FR-05`, `US-07`, `UC-03`, `ASM-05`, `DEC-08` |
+| `wallets` | `GET /api/v1/wallets/agent/summary` | Bearer (`AGENT`) | — | `200 OK` | `401`, `403`, `404` | `FR-03`, `FR-04`, `FR-17`, `UC-02`, `UC-03`, `APR-06`, `DEC-08` |
+| `wallets` | `GET /api/v1/wallets/agent/commissions` | Bearer (`AGENT`) | `PaginationQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403`, `404` | `FR-17`, `BR-FEE-05`, `UC-02` |
+| `wallets` | `GET /api/v1/wallets/:id` | Bearer (owner or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-03`, `UC-12`, `NFR-SEC-01` |
+| `wallets` | `GET /api/v1/wallets/:id/transactions` | Bearer (owner or `SUPPORT`/`ADMIN`) | `:id`, `ListLedgerEntriesQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403`, `404` | `FR-03`, `FR-05`, `UC-12` |
+| `ledger` | `GET /api/v1/ledger/daily-totals` | Bearer (`ADMIN`) | `DailyTotalsQueryDto` (`?date=YYYY-MM-DD`) | `200 OK` | `400`, `401`, `403` | `FR-28`, `US-32`, `BR-FIN-02` |
+| `fees` | `GET /api/v1/fees` | Bearer (`ADMIN`, `SUPPORT`) | — | `200 OK` | `401`, `403` | `FR-16`, `FR-24`, `UC-11` |
+| `fees` | `GET /api/v1/fees/billers/:billerId` | Bearer (`CUSTOMER`, `AGENT`, `SUPPORT`, `ADMIN`) | `:billerId` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `404` | `FR-16`, `US-11` |
+| `fees` | `PUT /api/v1/fees` | Bearer (`ADMIN`) | `UpsertFeeConfigurationDto` | `200 OK` | `400`, `401`, `403`, `404` | `FR-16`, `FR-24`, `US-30`, `UC-11`, `DEC-01` |
+| `fees` | `POST /api/v1/fees/preview` | Bearer (`CUSTOMER`, `AGENT`, `SUPPORT`, `ADMIN`) | `CalculateFeePreviewDto` | `200 OK` | `400`, `401`, `404` | `FR-16`, `FR-17`, `BR-FEE-01..05` |
 ### 1.4 Group 2 — Biller Management (12 Routes — Owner: Ahmed)
 
 All routes below mount under `/api/v1`, return the standard `{ success: true, data, meta? }` envelope (and `{ success: false, error: { code, message, details? }, timestamp, path }` on errors), serialize `BigInt` IDs and `DECIMAL(18, 2)` money values as strings, and serialize timestamps as ISO-8601 UTC. Covered by unit tests (`*.spec.ts`), E2E tests (`backend/test/biller-management.e2e-spec.ts`), and Postman Native Git collection (`backend/postman/collections/paylink-biller-management/`).
@@ -174,6 +194,13 @@ The following operations are derived from `docs/requirements.md` (`FR-01`–`FR-
 
 | Owning Module | Planned Capability | Requirements / Use Cases | Planned Roles / Auth | Status |
 | :--- | :--- | :--- | :--- | :--- |
+| `billers` | List active billers & inspect service input schemas | `FR-07`, `US-10`, `UC-10` | `CUSTOMER`, `AGENT` | **Planned** |
+| `billers` | Create, update, and enable/disable billers & schemas | `FR-06`, `US-08`, `US-09`, `UC-10` | `ADMIN` | **Planned** |
+| `bill-inquiries` | Execute live bill inquiry (amount + fee + total due) | `FR-08`, `US-11`, `US-12`, `APR-07` | `CUSTOMER`, `AGENT` | **Planned** |
+| `payments` | Initiate bill payment with `Idempotency-Key` (personal & agent-assisted) | `FR-09`–`FR-12`, `FR-17`, `UC-01`, `UC-02` *(seq diagram shows `POST /api/v1/payments`)* | `CUSTOMER`, `AGENT` | **Planned** |
+| `payments` | Query payment status / search by reference & lifecycle history | `FR-20`, `US-25`, `UC-12` | Owner / `SUPPORT` | **Planned** |
+| `payments` | Receive TopUpNet asynchronous webhook callbacks | `FR-14`, `US-19`, `BR-BIL-04` | Webhook signature auth | **Planned** |
+| `payments` | Manual / reconciliation status check for `UNKNOWN` payments | `FR-13`, `UC-05` *(seq diagram shows `POST /api/v1/payments/{paymentId}/refund-check`)* | `SUPPORT` / System | **Planned** |
 | `wallets` | View wallet available balance, held balance, and ledger history | `FR-03`, `FR-05`, `US-04`, `US-05` | `CUSTOMER`, `AGENT` | **Planned** |
 | `wallets` | Simulated credit/debit card wallet top-up (`5–10,000 EGP`) | `FR-04`, `US-06`, `UC-03`, `AMB-03` | `CUSTOMER` | **Planned** |
 | `wallets` | Agent cash deposit wallet top-up (`Agent -> Customer`) | `FR-04`, `US-07`, `UC-03`, `ASM-05` | `AGENT` | **Planned** |
@@ -181,4 +208,3 @@ The following operations are derived from `docs/requirements.md` (`FR-01`–`FR-
 | `promotions` | Configure promotional zero-fee campaign windows per biller | `FR-16`, `FR-24`, `US-31`, `APR-08` | `ADMIN` | **Planned** |
 | `reconciliation` | Ingest daily settlement file & view discrepancy reports | `FR-26`, `US-27`, `UC-07` | `SUPPORT`, `ADMIN` | **Planned** |
 | `audit` | Inspect immutable audit trail for entity/transaction | `FR-25`, `UC-12`, `NFR-AUD-01` | `SUPPORT`, `ADMIN` | **Planned** |
-| `ledger` | Daily operational totals rollup (payments, fees, commissions, failures) | `FR-28`, `US-32` | `ADMIN` | **Planned** |
