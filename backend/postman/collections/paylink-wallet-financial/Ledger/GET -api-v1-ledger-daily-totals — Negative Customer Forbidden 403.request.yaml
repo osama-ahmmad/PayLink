@@ -1,0 +1,24 @@
+$kind: http-request
+name: GET /api/v1/ledger/daily-totals — Negative Customer Forbidden 403
+description: |-
+  Verifies non-ADMIN roles cannot access daily operational financial rollups (NFR-SEC-01, FR-28).
+url: "{{baseUrl}}/api/v1/ledger/daily-totals"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 403 Forbidden', function () {
+          pm.response.to.have.status(403);
+      });
+
+      pm.test('Returns FORBIDDEN error envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.code).to.eql('FORBIDDEN');
+      });
+    language: text/javascript
+order: 2000

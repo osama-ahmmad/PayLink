@@ -1,0 +1,26 @@
+$kind: http-request
+name: GET /api/v1/wallets/:id/transactions — Get Wallet Ledger History By ID
+description: |-
+  Owning module: WalletsModule (WalletsController.getWalletTransactionsById).
+  Requirements: FR-03, FR-05, UC-12.
+url: "{{baseUrl}}/api/v1/wallets/{{walletId}}/transactions?page=1&limit=20"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns paginated wallet ledger history envelope', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data).to.be.an('array');
+          pm.expect(body.meta).to.be.an('object');
+      });
+    language: text/javascript
+order: 4000

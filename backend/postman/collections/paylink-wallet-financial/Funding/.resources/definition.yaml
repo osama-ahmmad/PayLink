@@ -1,0 +1,4 @@
+$kind: collection
+id: c8a14f903e2b4b71a92d1101
+name: Funding
+description: "Group 3 (Mohammed) — Wallet Funding / Top-up: simulated card top-up (approval, idempotent replay, decline, bounds) and funding history (FR-04, US-06, UC-03, AMB-03, ASM-04)."

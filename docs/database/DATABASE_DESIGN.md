@@ -66,6 +66,15 @@ Every relation follows `APR-03`: **38 FKs use `RESTRICT`, 1 optional non-financi
 10. `promotions_window_chk`: `promo_fee_override >= 0 AND promo_ends_at > promo_starts_at`.
 11. `audit_logs_actor_user_chk` (`DEC-06`): `actor_type IN ('SYSTEM', 'BILLER_CALLBACK') OR actor_user_id IS NOT NULL`.
 
+### Financial Immutability Triggers (Additive Migration `20261207120000_financial_ledger_immutability_triggers`)
+The initial migration contained no triggers. This additive migration (the applied initial migration is untouched) adds:
+1. `trg_ledger_entries_immutable`: rejects every `UPDATE`/`DELETE` on `ledger_entries` (append-only).
+2. `trg_journal_transactions_immutable`: rejects `DELETE`, primary-key updates, and any update of a `POSTED` journal.
+3. `trg_wallet_funding_transactions_immutable`: rejects `DELETE`, primary-key updates, and any update once status is `COMPLETED`/`FAILED` (`INITIATED → COMPLETED/FAILED` remains allowed).
+4. `trg_wallets_pk_immutable`, `trg_ledger_accounts_pk_immutable`, `trg_fee_configurations_pk_immutable`: reject primary-key updates.
+
+Verified against an isolated PostgreSQL 17 test database by `backend/test/wallet-financial.e2e-spec.ts`.
+
 ---
 
 ## 4. Primary Model Responsibilities by Ownership Group

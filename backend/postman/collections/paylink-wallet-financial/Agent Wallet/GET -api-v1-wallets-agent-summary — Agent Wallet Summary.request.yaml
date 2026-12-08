@@ -1,0 +1,29 @@
+$kind: http-request
+name: GET /api/v1/wallets/agent/summary — Agent Wallet Transaction Summary
+description: |-
+  Owning module: WalletsModule (WalletsController.getAgentWalletSummary).
+  Requirements: FR-03, FR-04, FR-17, UC-02, UC-03, APR-06, DEC-08.
+url: "{{baseUrl}}/api/v1/wallets/agent/summary"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{agentAccessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns transaction-based agent wallet balances and totals', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.walletId).to.be.a('string').and.match(/^[1-9]\d*$/);
+          pm.expect(body.data.currency).to.eql('EGP');
+          pm.expect(body.data.availableBalance).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.cashTopUpsFundedTotal).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.commissionsEarnedTotal).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+      });
+    language: text/javascript
+order: 3000

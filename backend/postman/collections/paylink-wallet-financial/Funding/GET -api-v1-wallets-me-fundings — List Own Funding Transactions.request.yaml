@@ -1,0 +1,32 @@
+$kind: http-request
+name: GET /api/v1/wallets/me/fundings — List Own Funding Transactions
+description: |-
+  Owning module: WalletsModule (WalletsController.listOwnFundingTransactions).
+  Requirements: FR-03, FR-04, UC-03.
+url: "{{baseUrl}}/api/v1/wallets/me/fundings?page=1&limit=20"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns paginated funding transactions with exact decimal strings', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data).to.be.an('array');
+          pm.expect(body.meta).to.be.an('object');
+          body.data.forEach(function (tx) {
+              pm.expect(tx.id).to.be.a('string').and.match(/^[1-9]\d*$/);
+              pm.expect(tx.amount).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+              pm.expect(['SIMULATED_CARD', 'AGENT_CASH']).to.include(tx.transactionType);
+              pm.expect(['INITIATED', 'COMPLETED', 'FAILED']).to.include(tx.status);
+          });
+      });
+    language: text/javascript
+order: 4000

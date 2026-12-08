@@ -1,0 +1,39 @@
+$kind: http-request
+name: POST /api/v1/wallets/me/top-ups/card — Negative Out-Of-Bounds Amount 422
+description: |-
+  Verifies AMB-03 per-transaction top-up bounds (5.00 to 10,000.00 EGP) reject 4.99 EGP with 422 LIMIT_EXCEEDED.
+url: "{{baseUrl}}/api/v1/wallets/me/top-ups/card"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+headers:
+  - key: Content-Type
+    value: application/json
+  - key: Idempotency-Key
+    value: "card-bounds-{{$guid}}"
+body:
+  type: json
+  content: |-
+    {
+      "amount": "4.99",
+      "cardPan": "4111-1111-1111-1111",
+      "expiryMonth": 12,
+      "expiryYear": 2030,
+      "cvv": "123"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 422 Unprocessable Entity', function () {
+          pm.response.to.have.status(422);
+      });
+
+      pm.test('Returns LIMIT_EXCEEDED error code', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(false);
+          pm.expect(body.error.code).to.eql('LIMIT_EXCEEDED');
+      });
+    language: text/javascript
+order: 3000

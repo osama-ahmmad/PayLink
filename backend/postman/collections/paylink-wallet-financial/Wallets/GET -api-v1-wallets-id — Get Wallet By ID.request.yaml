@@ -1,0 +1,27 @@
+$kind: http-request
+name: GET /api/v1/wallets/:id — Get Wallet By ID (Owner or Support/Admin)
+description: |-
+  Owning module: WalletsModule (WalletsController.getWalletById).
+  Requirements: FR-03, UC-12, NFR-SEC-01 (owner-only for CUSTOMER/AGENT; SUPPORT/ADMIN can inspect any wallet).
+url: "{{baseUrl}}/api/v1/wallets/{{walletId}}"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns exact wallet details matching requested ID', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.eql(pm.collectionVariables.get('walletId'));
+          pm.expect(body.data.availableBalance).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.heldBalance).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+      });
+    language: text/javascript
+order: 3000

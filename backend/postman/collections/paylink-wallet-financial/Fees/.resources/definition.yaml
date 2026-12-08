@@ -1,4 +1,4 @@
 $kind: collection
 id: 9cad3666a8faa37536ba5f6b
 name: Fees
-description: "Group 3 (Mohammed) — Dynamic fee & commission configuration endpoints (pending implementation; requests will be added during Fees sprint)."
+description: "Group 3 (Mohammed) — Fees & Commissions: dynamic Admin configuration (FIXED, PERCENTAGE, TIERED) and exact Decimal fee/commission preview (FR-16, FR-17, FR-24, BR-FEE-01..05)."

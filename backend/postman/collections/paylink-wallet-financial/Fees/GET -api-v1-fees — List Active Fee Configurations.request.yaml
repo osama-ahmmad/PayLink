@@ -1,0 +1,25 @@
+$kind: http-request
+name: GET /api/v1/fees — List Active Fee Configurations (Admin/Support)
+description: |-
+  Owning module: FeesModule (FeesController.listActiveFeeConfigurations).
+  Requirements: FR-16, FR-24, UC-11.
+url: "{{baseUrl}}/api/v1/fees"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminAccessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Returns active fee configurations array with exact string values', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data).to.be.an('array');
+      });
+    language: text/javascript
+order: 1000

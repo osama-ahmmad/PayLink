@@ -1,0 +1,34 @@
+$kind: http-request
+name: GET /api/v1/wallets/me — Get Own Wallet & Derived Balances
+description: |-
+  Owning module: WalletsModule (WalletsController.getOwnWallet -> WalletsService.getOwnWalletDetails).
+  Requirements: FR-03, FR-05, US-04, APR-05, DEC-05.
+  Authentication: Bearer token (`CUSTOMER` or `AGENT`).
+url: "{{baseUrl}}/api/v1/wallets/me"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{accessToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status code is 200 OK', function () {
+          pm.response.to.have.status(200);
+      });
+
+      pm.test('Envelope, BigInt/Decimal string serialization, and independent LedgerAccounts are valid', function () {
+          const body = pm.response.json();
+          pm.expect(body.success).to.eql(true);
+          pm.expect(body.data.id).to.be.a('string').and.match(/^[1-9]\d*$/);
+          pm.expect(body.data.currency).to.eql('EGP');
+          pm.expect(body.data.availableBalance).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.heldBalance).to.be.a('string').and.match(/^\d+\.\d{2}$/);
+          pm.expect(body.data.ledgerAccounts).to.be.an('array').with.lengthOf(2);
+
+          const buckets = body.data.ledgerAccounts.map(a => a.balanceBucket).sort();
+          pm.expect(buckets).to.eql(['AVAILABLE', 'HELD']);
+          pm.collectionVariables.set('walletId', body.data.id);
+      });
+    language: text/javascript
+order: 1000

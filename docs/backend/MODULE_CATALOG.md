@@ -59,9 +59,9 @@
 
 | Module | Path (`backend/src/...`) | Primary Prisma Models | Traceable Requirements | DTOs / Interfaces / Policies | Dependencies | Planned Authorization | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **wallets** | `modules/wallet-financial/wallets/` | `Wallet`, `WalletFundingTransaction` | `FR-03`, `FR-04`, `US-04..07`, `UC-03`, `AMB-03..04` | `SimulatedCardTopUpDto`, `AgentCashTopUpDto` | `PrismaModule`, `UsersModule`, `LedgerModule`, `AuditModule`, `NotificationsModule` | `CUSTOMER` (balance/card top-up); `AGENT` (cash top-up) | Foundation Ready |
-| **ledger** | `modules/wallet-financial/ledger/` | `LedgerAccount`, `JournalTransaction`, `LedgerEntry` | `FR-05`, `FR-28`, `BR-FIN-01..03`, `APR-05`, `APR-10` | `LedgerEntryLineInput`, `PostJournalTransactionInput`, `DerivedWalletBalance` | `PrismaModule`, `AuditModule` | Internal service; `ADMIN` (daily totals `FR-28`) | Foundation Ready |
-| **fees** | `modules/wallet-financial/fees/` | `FeeConfiguration` | `FR-16`, `FR-17`, `FR-24`, `BR-FEE-01..05`, `UC-11` | `UpsertFeeConfigurationDto`, `FeeStrategy`, `FeeBreakdown` | `PrismaModule`, `BillersModule`, `PromotionsModule`, `AuditModule` | `ADMIN` (configure); internal read by `BillInquiries` & `Payments` | Foundation Ready |
+| **wallets** | `modules/wallet-financial/wallets/` | `Wallet`, `WalletFundingTransaction` | `FR-03`, `FR-04`, `FR-17`, `US-04..07`, `UC-02`, `UC-03`, `AMB-03..04`, `ASM-04..05`, `DEC-08` | `SimulatedCardTopUpDto`, `AgentCashTopUpDto`, `ListWalletFundingsQueryDto`, `WalletDetailsDto`, `WalletFundingResultDto`, `AgentWalletSummaryDto` | `PrismaModule`, `UsersModule`, `LedgerModule`, `AuditModule`, `NotificationsModule` | `CUSTOMER`/`AGENT` (own wallet, history, card top-up); `AGENT` (cash top-up, agent summary/commissions); `SUPPORT`/`ADMIN` (wallet inspection) | **Implemented & Tested** |
+| **ledger** | `modules/wallet-financial/ledger/` | `LedgerAccount`, `JournalTransaction`, `LedgerEntry` | `FR-05`, `FR-28`, `BR-FIN-01..03`, `APR-05`, `APR-10`, `DEC-04..05` | `LedgerEntryLineInput`, `PostJournalTransactionInput`, `DerivedWalletBalance`, `HoldPaymentFundsInput`, `SettlePaymentHoldInput`, `ReleasePaymentHoldInput`, `PostDisputeRefundInput`, `DailyOperationalTotals` | `PrismaModule`, `AuditModule` | Internal posting service (no arbitrary entry API); `ADMIN` (daily totals `FR-28`) | **Implemented & Tested** |
+| **fees** | `modules/wallet-financial/fees/` | `FeeConfiguration` | `FR-16`, `FR-17`, `FR-24`, `BR-FEE-01..05`, `DEC-01`, `UC-11` | `UpsertFeeConfigurationDto`, `CalculateFeePreviewDto`, `FeeStrategy` (`FixedFeeStrategy`, `PercentageFeeStrategy`, `TieredFeeStrategy`, `PromoZeroFeeStrategy`), `FeeBreakdown` | `PrismaModule`, `BillersModule`, `PromotionsModule`, `AuditModule` | `ADMIN` (configure); `ADMIN`/`SUPPORT` (list all); authenticated roles (get by biller, fee preview); internal read by `BillInquiries` & `Payments` | **Implemented & Tested** |
 | **reconciliation** *(Provisional)* | `modules/wallet-financial/reconciliation/` | `SettlementFile`, `ReconciliationReport`, `ReconciliationEntry` | `FR-26`, `US-27`, `UC-07` | `IngestSettlementFileDto` | `PrismaModule`, `BillersModule`, `PaymentsModule`, `AuditModule`, `NotificationsModule` | `SUPPORT`, `ADMIN`, System scheduler | Foundation Ready *(Owner TBD confirmation)* |
 
 ---
@@ -95,7 +95,7 @@
 
 ## 3. Team Ownership & API Testing Matrix
 
-> `app` (`GET /`), `health` (`GET /health/db`), and **Group 1 — Identity & Administration** (`auth`, `users`, `kyc`, `limits` under `/api/v1/...`) have implemented HTTP endpoints and Postman collections. API tester assignments remain **Unassigned** until confirmed by the team.
+> `app` (`GET /`), `health` (`GET /health/db`), **Group 1 — Identity & Administration** (`auth`, `users`, `kyc`, `limits`), and **Group 3 — Wallet & Financial Management** (`wallets`, `ledger`, `fees`) under `/api/v1/...` have implemented HTTP endpoints and Postman collections. API tester assignments remain **Unassigned** until confirmed by the team.
 
 | Group | Module | Backend Owner | API Tester | Postman Collection Path | Implementation Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -107,9 +107,9 @@
 | Group 1 — Identity & Admin | `limits` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Admin Limits/` | **Implemented & Tested** |
 | Group 2 — Biller Management | `billers` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Billers/` *(folders ready; endpoints planned)* | Ready for Sprint |
 | Group 2 — Biller Management | `bill-inquiries` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Bill Inquiries/` *(folders ready; endpoints planned)* | Ready for Sprint |
-| Group 3 — Wallet & Financial | `wallets` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Wallets/` *(folders ready; endpoints planned)* | Ready for Sprint |
-| Group 3 — Wallet & Financial | `ledger` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Ledger/` *(folders ready; endpoints planned)* | Ready for Sprint |
-| Group 3 — Wallet & Financial | `fees` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Fees/` *(folders ready; endpoints planned)* | Ready for Sprint |
+| Group 3 — Wallet & Financial | `wallets` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/` (`Wallets/`, `Funding/`, `Agent Wallet/`) | **Implemented & Tested** |
+| Group 3 — Wallet & Financial | `ledger` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Ledger/` | **Implemented & Tested** |
+| Group 3 — Wallet & Financial | `fees` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Fees/` | **Implemented & Tested** |
 | Group 3 — Wallet & Financial | `reconciliation` | **Mohammed** *(Provisional — confirmation pending)* | Unassigned | `backend/postman/collections/paylink-wallet-financial/Reconciliation/` *(folders ready; endpoints planned)* | Ready for Sprint |
 | Group 4 — Payment Processing | `payments` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Payments/` *(folders ready; endpoints planned)* | Ready + State Machine Tested |
 | Group 4 — Payment Processing | `refunds` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Refunds/` *(folders ready; endpoints planned)* | Ready for Sprint |
