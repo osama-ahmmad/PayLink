@@ -75,6 +75,12 @@ The initial migration contained no triggers. This additive migration (the applie
 
 Verified against an isolated PostgreSQL 17 test database by `backend/test/wallet-financial.e2e-spec.ts`.
 
+### Audit Trail Immutability Trigger (Additive Migration `20261211235500_audit_logs_immutability_trigger`)
+Preserving all applied migrations untouched, this additive migration enforces `APR-01`, `APR-03`, `APR-11`, `FR-25`, and `NFR-AUD-01` at the PostgreSQL layer:
+1. `trg_audit_logs_immutable` (`prevent_audit_log_mutation()`): rejects every `UPDATE` (including primary-key updates on `audit_logs.id`) and every `DELETE` on `audit_logs` with `ERRCODE = '23000'`.
+
+Verified against an isolated PostgreSQL 17 test database by `backend/test/audit.e2e-spec.ts`.
+
 ---
 
 ## 4. Primary Model Responsibilities by Ownership Group
@@ -96,7 +102,7 @@ Verified against an isolated PostgreSQL 17 test database by `backend/test/wallet
 | Group 4 — Payment Processing (**Osama**) | `payments` | `Payment`, `PaymentStateHistory`, `PaymentCallback`, `AgentPaymentApproval` | `payments`, `payment_state_history`, `payment_callbacks`, `agent_payment_approvals` |
 | Group 4 — Payment Processing (**Osama**) | `refunds` | `RefundTransaction` | `refund_transactions` |
 | Group 4 — Payment Processing (**Osama**) | `disputes` | `DisputeTicket` | `dispute_tickets` |
-| Supporting (*Pending Assignment*) | `audit` | `AuditLog` | `audit_logs` |
+| Supporting (**Shimaa**) | `audit` | `AuditLog` | `audit_logs` |
 | Supporting (*Pending Assignment*) | `fraud` | *(Cross-cutting risk/velocity evaluator; reads `LimitsService`)* | — |
 | Supporting (*Pending Assignment*) | `notifications` | `Notification`, `OutboxEvent` | `notifications`, `outbox_events` |
 | Supporting (*Pending Assignment*) | `promotions` | `Promotion` | `promotions` |

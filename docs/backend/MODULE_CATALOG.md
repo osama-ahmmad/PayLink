@@ -86,7 +86,7 @@
 
 | Module | Path (`backend/src/...`) | Primary Prisma Models | Traceable Requirements | DTOs / Interfaces | Dependencies | Ownership & Boundary Notes | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **audit** | `modules/supporting/audit/` | `AuditLog` | `FR-25`, `NFR-AUD-01`, `UC-12`, `APR-11` | `RecordAuditLogInput` | `PrismaModule` | Preserves immutable financial & administrative audit logging across all groups. Final owner pending. | Foundation Ready |
+| **audit** | `modules/supporting/audit/` | `AuditLog` | `FR-25`, `NFR-AUD-01`, `UC-12`, `APR-11`, `DEC-06` | `RecordAuditLogInput`, `AuditLogResponseDto`, `ListAuditLogsQueryDto`, `AUDIT_ENTITY_TYPES` | `PrismaModule` | Owned by **Shimaa**. Preserves immutable financial & administrative audit logging across all groups (`trg_audit_logs_immutable`), sanitizes secrets/KYC refs, and exposes read-only Admin/Support query APIs (`/api/v1/audit-logs`). | **Implemented & Tested** |
 | **fraud** | `modules/supporting/fraud/` | *(Reads `LimitConfiguration` via `LimitsService`)* | `FR-18`, `FR-19`, `UC-09`, `BR-PAY-01..02`, `BR-FRD-01` | — | `PrismaModule`, `UsersModule`, `LimitsModule`, `AuditModule` | Cross-cutting fraud detection & velocity checks. Final module owner pending team approval. | Ready for Sprint |
 | **notifications** | `modules/supporting/notifications/` | `Notification`, `OutboxEvent` | `FR-22`, `FR-23`, `US-26`, `BR-NOT-01` | `NotificationAdapter`, `OutboundNotificationPayload` | `PrismaModule` | Reusable async notification & transactional outbox dispatcher across business modules. Final owner pending. | Foundation Ready |
 | **promotions** | `modules/supporting/promotions/` | `Promotion` | `FR-16`, `FR-24`, `US-31`, `BR-FEE-04`, `APR-08` | `ConfigurePromotionDto` | `PrismaModule`, `BillersModule`, `AuditModule` | Remains an independent domain module separated from `Biller` and `FeeConfiguration`. Final owner pending. | Foundation Ready |
@@ -115,7 +115,7 @@
 | Group 4 — Payment Processing | `payments` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/{Payments,Callbacks,Retries}/` | **Implemented & Tested** |
 | Group 4 — Payment Processing | `refunds` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Refunds/` | **Implemented & Tested** |
 | Group 4 — Payment Processing | `disputes` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Disputes/` | **Implemented & Tested** |
-| Supporting (Cross-Cutting) | `audit` | *Pending Team Assignment* | Unassigned | *(Planned — no endpoints yet)* | Foundation Ready |
+| Supporting (Cross-Cutting) | `audit` | **Shimaa** | Unassigned | *(3 read-only query endpoints live; Postman collection pending)* | **Implemented & Tested** |
 | Supporting (Cross-Cutting) | `fraud` | *Pending Team Assignment* | Unassigned | *(Planned — cross-cutting service)* | Ready for Sprint |
 | Supporting (Cross-Cutting) | `notifications` | *Pending Team Assignment* | Unassigned | *(Planned — no endpoints yet)* | Foundation Ready |
 | Supporting (Cross-Cutting) | `promotions` | *Pending Team Assignment* | Unassigned | *(Planned — no endpoints yet)* | Foundation Ready |

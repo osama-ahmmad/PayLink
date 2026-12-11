@@ -180,6 +180,20 @@ All routes below mount under `/api/v1`, return the standard `{ success: true, da
 > - **Cross-Module Integration Ports:** Payment Processing consumes Group 2 (`PAYMENT_BILLER_GATEWAY` / `PAYMENT_BILLER_ADAPTERS`) and Group 3 (`PAYMENT_FINANCIAL_GATEWAY`) through hexagonal ports without direct writes to Biller, Wallet, or Ledger tables. Live execution of financial postings (`holdFunds`, `settleHold`, `releaseHold`, `postCompletedPaymentRefund`) and concrete biller protocol adapters activates automatically once Group 2 (Ahmed) and Group 3 (Mohammed) bind their implementations.
 > - **Callback Signing (`OQ-03`):** `POST /api/v1/payments/callbacks/:billerCode` validates authenticity via `PAYMENT_CALLBACK_SIGNATURE_VERIFIER` honoring `signatureValid` without inventing provider-specific signing headers or hash algorithms.
 
+### 1.6 Supporting — AuditModule (3 Routes — Owner: Shimaa)
+
+All routes below mount under `/api/v1`, are strictly read-only (immutable append-only `audit_logs` protected by `trg_audit_logs_immutable`), return the standard `{ success: true, data, meta? }` envelope, serialize `BigInt` IDs as strings and timestamps as ISO-8601 UTC, and never expose secrets or raw sensitive KYC document references. Covered by unit tests (`backend/src/modules/supporting/audit/**/*.spec.ts`) and PostgreSQL 17 integration/E2E tests (`backend/test/audit.e2e-spec.ts`).
+
+| Module | Method & Route | Auth / Roles | Request DTO / Params | Success Status | Key Error Statuses | Requirements |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `audit` | `GET /api/v1/audit-logs` | Bearer (`ADMIN`) | `ListAuditLogsQueryDto` (`entityType`, `entityId`, `actorUserId`, `actorType`, `action`, `correlationId`, `ledgerEntryId`, `from`, `to`, `page`, `limit`) | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-25`, `NFR-AUD-01`, `APR-11`, `DEC-06` |
+| `audit` | `GET /api/v1/audit-logs/entities/:entityType/:entityId` | Bearer (`ADMIN`, `SUPPORT`) | `:entityType` (`AUDIT_ENTITY_TYPES`), `:entityId` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403` | `FR-25`, `UC-12`, `NFR-AUD-01` |
+| `audit` | `GET /api/v1/audit-logs/:id` | Bearer (`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-25`, `NFR-AUD-01`, `APR-11` |
+
+> [!NOTE]
+> - **RBAC Scope (`UC-12` vs Admin Query):** Global paginated audit log search (`GET /api/v1/audit-logs`) and direct ID lookup (`GET /api/v1/audit-logs/:id`) require `ADMIN`, while entity-scoped trail inspection (`GET /api/v1/audit-logs/entities/:entityType/:entityId`) permits `ADMIN` and `SUPPORT` per `UC-12`. `CUSTOMER` and `AGENT` receive `403 Forbidden` on all audit endpoints.
+> - **Identity Audit Bridge (`FR-25`):** `IdentityAuditBridge` (`backend/src/modules/identity-administration/common/safe-audit.util.ts`) now delegates directly to `AuditService.record(input, tx)` without swallowing errors, guaranteeing transactional atomicity on Identity mutations.
+
 ---
 
 ## 2. Partial Endpoints
@@ -207,4 +221,4 @@ The following operations are derived from `docs/requirements.md` (`FR-01`–`FR-
 | `fees` | Dynamically update fixed, percentage, or tiered fee formulas | `FR-16`, `FR-24`, `US-30`, `UC-11` | `ADMIN` | **Planned** |
 | `promotions` | Configure promotional zero-fee campaign windows per biller | `FR-16`, `FR-24`, `US-31`, `APR-08` | `ADMIN` | **Planned** |
 | `reconciliation` | Ingest daily settlement file & view discrepancy reports | `FR-26`, `US-27`, `UC-07` | `SUPPORT`, `ADMIN` | **Planned** |
-| `audit` | Inspect immutable audit trail for entity/transaction | `FR-25`, `UC-12`, `NFR-AUD-01` | `SUPPORT`, `ADMIN` | **Planned** |
+| `audit` | Inspect immutable audit trail for entity/transaction | `FR-25`, `UC-12`, `NFR-AUD-01` | `ADMIN` (global/by-id), `SUPPORT`/`ADMIN` (entity trail) | **Implemented** *(see §1.6)* |

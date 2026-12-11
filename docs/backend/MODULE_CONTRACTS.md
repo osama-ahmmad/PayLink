@@ -64,7 +64,7 @@ Reconciliation (provisional in Group 3: reconciliation → billers, payments, au
 | `payments` | `PaymentsService`, `PaymentStateMachine`, `PAYMENT_FINANCIAL_GATEWAY`, `PAYMENT_BILLER_GATEWAY` | `initiatePayment`, `approveAgentPaymentOtp`, `findByReference`, `findByIdForRequester`, `findPaymentForInternalWorkflow`, `getPaymentStateHistory`, `listPayments`, `processBillerCallback`, `requeryUnknownPayment`, `processDueUnknownRetries`, `retryFailedHoldRelease`, `assertTransition` | `refunds`, `disputes`, `reconciliation` |
 | `refunds` | `RefundsService` | `executeCompletedPaymentRefund(approver, dto, ip?)`, `listRefunds(query, requester)`, `getRefundByIdForRequester(id, requester)` | `disputes` |
 | `disputes` | `DisputesService` | `openDispute`, `listMyDisputes`, `listDisputes`, `getDisputeByIdForRequester`, `approveDispute`, `rejectDispute` | Customer & Support APIs |
-| `audit` | `AuditService` | `record(input, tx?)`, `findByEntity(type, id)` | All domain modules |
+| `audit` | `AuditService` | `record(input, tx?)`, `findByEntity(type, id, tx?)`, `findById(id)`, `queryAuditLogs(query)` + Admin/Support read-only API (`/api/v1/audit-logs`) | All domain modules |
 | `fraud` | `FraudService` | `evaluatePaymentEligibility(userId, billAmount)`, `evaluateVelocityWindow(userId)` | `payments` |
 | `notifications` | `NotificationsService`, `NotificationAdapter` port | `enqueueNotification(payload, tx?)`, `processPendingRetries()` | `wallets`, `payments`, `refunds`, `disputes`, `reconciliation` |
 | `promotions` | `PromotionsService` | `findActivePromotionForBiller(billerId, at)`, `configurePromotion(dto, actorId)` | `fees` |
