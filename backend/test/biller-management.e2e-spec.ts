@@ -172,14 +172,8 @@ describe('Biller Management & Bill Inquiry (e2e)', () => {
           where: { id: { in: createdInquiryIds } },
         });
       }
-      if (createdUserIds.length > 0) {
-        await prisma.auditLog.deleteMany({
-          where: { actorUserId: { in: createdUserIds } },
-        });
-        await prisma.user.deleteMany({
-          where: { id: { in: createdUserIds } },
-        });
-      }
+      // Immutable audit_logs and their FK-referenced users are intentionally
+      // preserved to honor trg_audit_logs_immutable and ON DELETE RESTRICT.
     }
 
     await app?.close();
