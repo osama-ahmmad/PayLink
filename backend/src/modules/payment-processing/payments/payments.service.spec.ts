@@ -34,7 +34,15 @@ import type {
   PaymentBillerGateway,
   PaymentBillInquiryContext,
 } from '../common/payment-biller.gateway.js';
-import { DefaultPaymentCallbackSignatureVerifier } from '../common/payment-callback-signature.verifier.js';
+import {
+  BILLER_CALLBACK_SIGNATURE_HEADER,
+  computeBillerCallbackSignature,
+  DefaultPaymentCallbackSignatureVerifier,
+} from '../common/payment-callback-signature.verifier.js';
+import {
+  BillerIntegrationErrorCode,
+  BillerIntegrationException,
+} from '../../biller-management/common/biller-integration.exception.js';
 import type { PaymentFinancialGateway } from '../common/payment-financial.gateway.js';
 import { PaymentsService } from './payments.service.js';
 import { PaymentStateMachine } from './state/payment-state-machine.js';
@@ -464,6 +472,7 @@ function createHarness(options?: { timeoutMs?: number }) {
       availableBalance: '1000.00',
       heldBalance: '0.00',
     })),
+    lockWalletsForUpdate: vi.fn(async () => undefined),
     holdFunds: vi.fn(async () => ({ journalReference: 'JRN-HOLD-1' })),
     settleHold: vi.fn(async () => ({ journalReference: 'JRN-SETTLE-1' })),
     releaseHold: vi.fn(async () => ({ journalReference: 'JRN-RELEASE-1' })),
@@ -481,6 +490,7 @@ function createHarness(options?: { timeoutMs?: number }) {
       code === defaultBiller.code ? defaultBiller : null,
     ),
     getBillInquiryById: vi.fn(async () => null),
+    markInquiryConsumed: vi.fn(async () => undefined),
     executePayment: vi.fn(async () => ({
       outcome: 'PAID' as const,
       externalTransactionReference: 'EXT-ELECTRO-001',
@@ -850,102 +860,200 @@ describe('PaymentsService', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('processes TopUpNet async callbacks, rejects invalid signatures, deduplicates repeated events, and guards against financial failure', async () => {
-    const h = createHarness();
-    const topupBiller = makeBiller({
-      id: 3n,
-      code: 'TOPUPNET',
-      name: 'TopUpNet Telecom',
-      protocol: BillerProtocol.REST_ASYNC,
-    });
-    vi.mocked(h.billerGatewayMock.getBillerById).mockResolvedValue(topupBiller);
-    vi.mocked(h.billerGatewayMock.getBillerByCode).mockResolvedValue(
-      topupBiller,
-    );
-    vi.mocked(h.billerGatewayMock.executePayment).mockResolvedValueOnce({
-      outcome: 'ACCEPTED_ASYNC',
-      externalTransactionReference: 'TOPUP-TX-999',
-    });
+  it('processes TopUpNet async callbacks, rejects invalid/forged signatures, deduplicates repeated events, and guards against financial failure', async () => {
+    const callbackSecret = 'paylink_unit_test_topupnet_hmac_secret_2026';
+    const prevSecret = process.env.BILLER_CALLBACK_SECRET_TOPUPNET;
+    process.env.BILLER_CALLBACK_SECRET_TOPUPNET = callbackSecret;
 
-    const initiated = await h.service.initiatePayment(
-      customerActor,
-      'idem-topup-async-001',
-      {
-        billerId: '3',
-        billReference: '01099998888',
-        billAmount: '100.00',
-      },
-    );
-
-    expect(initiated.httpStatus).toBe(HttpStatus.ACCEPTED);
-    expect(initiated.payment.status).toBe(PaymentStatus.SENT_TO_BILLER);
-
-    // Invalid signature -> persisted INVALID_SIGNATURE, 401, payment untouched
-    await expect(
-      h.service.processBillerCallback({
-        billerCode: 'TOPUPNET',
-        externalEventId: 'evt-bad-sig-1',
+    try {
+      const h = createHarness();
+      const topupBiller = makeBiller({
+        id: 3n,
+        code: 'TOPUPNET',
+        name: 'TopUpNet Telecom',
+        protocol: BillerProtocol.REST_ASYNC,
+      });
+      vi.mocked(h.billerGatewayMock.getBillerById).mockResolvedValue(
+        topupBiller,
+      );
+      vi.mocked(h.billerGatewayMock.getBillerByCode).mockResolvedValue(
+        topupBiller,
+      );
+      vi.mocked(h.billerGatewayMock.executePayment).mockResolvedValueOnce({
+        outcome: 'ACCEPTED_ASYNC',
         externalTransactionReference: 'TOPUP-TX-999',
-        eventType: 'success',
-        payload: { billAmount: '100.00' },
-        signatureValid: false,
-      }),
-    ).rejects.toMatchObject({ code: DomainErrorCode.UNAUTHORIZED });
-    expect(h.payments.get(initiated.payment.id)?.status).toBe(
-      PaymentStatus.SENT_TO_BILLER,
-    );
-    expect(h.callbacks[0]?.processingStatus).toBe(
-      CallbackProcessingStatus.INVALID_SIGNATURE,
-    );
+      });
 
-    // Financial settlement failure -> callback marked FAILED, payment remains SENT_TO_BILLER
-    vi.mocked(h.financialGatewayMock.settleHold).mockRejectedValueOnce(
-      new Error('Ledger unavailable'),
-    );
-    await expect(
-      h.service.processBillerCallback({
+      const initiated = await h.service.initiatePayment(
+        customerActor,
+        'idem-topup-async-001',
+        {
+          billerId: '3',
+          billReference: '01099998888',
+          billAmount: '100.00',
+        },
+      );
+
+      expect(initiated.httpStatus).toBe(HttpStatus.ACCEPTED);
+      expect(initiated.payment.status).toBe(PaymentStatus.SENT_TO_BILLER);
+
+      // Missing/invalid HMAC signature (even with client-supplied signatureValid: true) -> 401, payment untouched
+      await expect(
+        h.service.processBillerCallback({
+          billerCode: 'TOPUPNET',
+          externalEventId: 'evt-bad-sig-1',
+          externalTransactionReference: 'TOPUP-TX-999',
+          eventType: 'success',
+          payload: { billAmount: '100.00' },
+          signatureValid: true,
+        }),
+      ).rejects.toMatchObject({ code: DomainErrorCode.UNAUTHORIZED });
+      expect(h.payments.get(initiated.payment.id)?.status).toBe(
+        PaymentStatus.SENT_TO_BILLER,
+      );
+      expect(h.callbacks[0]?.processingStatus).toBe(
+        CallbackProcessingStatus.INVALID_SIGNATURE,
+      );
+
+      // Financial settlement failure -> callback marked FAILED, payment remains SENT_TO_BILLER
+      const failCbDto = {
         billerCode: 'TOPUPNET',
         externalEventId: 'evt-ledger-fail-1',
         externalTransactionReference: 'TOPUP-TX-999',
         eventType: 'success',
         payload: { billAmount: '100.00' },
-        signatureValid: true,
+      };
+      const failCbSig = computeBillerCallbackSignature(
+        failCbDto,
+        callbackSecret,
+      );
+      vi.mocked(h.financialGatewayMock.settleHold).mockRejectedValueOnce(
+        new Error('Ledger unavailable'),
+      );
+      await expect(
+        h.service.processBillerCallback(failCbDto, {
+          [BILLER_CALLBACK_SIGNATURE_HEADER]: failCbSig,
+        }),
+      ).rejects.toThrow('Ledger unavailable');
+      expect(h.payments.get(initiated.payment.id)?.status).toBe(
+        PaymentStatus.SENT_TO_BILLER,
+      );
+      expect(h.callbacks[1]?.processingStatus).toBe(
+        CallbackProcessingStatus.FAILED,
+      );
+
+      // Valid HMAC-signed callback settles & completes payment
+      const okCbDto = {
+        billerCode: 'TOPUPNET',
+        externalEventId: 'evt-valid-ok-1',
+        externalTransactionReference: 'TOPUP-TX-999',
+        eventType: 'success',
+        payload: { billAmount: '100.00' },
+      };
+      const okCbSig = computeBillerCallbackSignature(okCbDto, callbackSecret);
+      const ack = await h.service.processBillerCallback(okCbDto, {
+        [BILLER_CALLBACK_SIGNATURE_HEADER]: okCbSig,
+      });
+      expect(ack.duplicate).toBe(false);
+      expect(ack.processingStatus).toBe(CallbackProcessingStatus.PROCESSED);
+      expect(ack.paymentStatus).toBe(PaymentStatus.COMPLETED);
+
+      // Duplicate delivery with same externalEventId is safely ignored (BR-BIL-04)
+      const dupAck = await h.service.processBillerCallback(okCbDto, {
+        [BILLER_CALLBACK_SIGNATURE_HEADER]: okCbSig,
+      });
+      expect(dupAck.duplicate).toBe(true);
+      expect(dupAck.processingStatus).toBe(
+        CallbackProcessingStatus.DUPLICATE_IGNORED,
+      );
+      expect(h.financialGatewayMock.settleHold).toHaveBeenCalledTimes(2);
+    } finally {
+      if (prevSecret === undefined) {
+        delete process.env.BILLER_CALLBACK_SECRET_TOPUPNET;
+      } else {
+        process.env.BILLER_CALLBACK_SECRET_TOPUPNET = prevSecret;
+      }
+    }
+  });
+
+  it('DEF-03/04/08 regressions: consumes BillInquiry atomically, locks wallet & transitions REJECTED on holdFunds race, and maps BILLER_UNAVAILABLE to UNKNOWN', async () => {
+    const h = createHarness();
+    const inquiry: PaymentBillInquiryContext = {
+      id: 77n,
+      billerId: 1n,
+      requestedByUserId: 10n,
+      inquiryReference: 'INQ-77',
+      billReference: 'MTR-77',
+      outstandingAmount: '200.00',
+      feeAmount: '2.50',
+      totalDue: '202.50',
+      status: BillInquiryStatus.ACTIVE,
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+    vi.mocked(h.billerGatewayMock.getBillInquiryById).mockResolvedValueOnce(
+      inquiry,
+    );
+
+    const paid = await h.service.initiatePayment(
+      customerActor,
+      'idem-def03-consume-001',
+      {
+        billInquiryId: '77',
+        billerId: '1',
+        billReference: 'MTR-77',
+        billAmount: '200.00',
+      },
+    );
+    expect(paid.payment.status).toBe(PaymentStatus.COMPLETED);
+    expect(h.billerGatewayMock.markInquiryConsumed).toHaveBeenCalledWith(
+      77n,
+      expect.anything(),
+    );
+    expect(h.financialGatewayMock.lockWalletsForUpdate).toHaveBeenCalledWith(
+      [100n],
+      expect.anything(),
+    );
+
+    // DEF-04: holdFunds throwing INSUFFICIENT_FUNDS transitions payment INITIATED -> REJECTED
+    vi.mocked(h.financialGatewayMock.holdFunds).mockRejectedValueOnce(
+      new DomainException(
+        DomainErrorCode.INSUFFICIENT_FUNDS,
+        'Concurrent insufficient balance',
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      ),
+    );
+    await expect(
+      h.service.initiatePayment(customerActor, 'idem-def04-race-001', {
+        billerId: '1',
+        billReference: 'MTR-RACE',
+        billAmount: '100.00',
       }),
-    ).rejects.toThrow('Ledger unavailable');
-    expect(h.payments.get(initiated.payment.id)?.status).toBe(
-      PaymentStatus.SENT_TO_BILLER,
-    );
-    expect(h.callbacks[1]?.processingStatus).toBe(
-      CallbackProcessingStatus.FAILED,
-    );
+    ).rejects.toMatchObject({ code: DomainErrorCode.INSUFFICIENT_FUNDS });
 
-    // Valid callback settles & completes payment
-    const ack = await h.service.processBillerCallback({
-      billerCode: 'TOPUPNET',
-      externalEventId: 'evt-valid-ok-1',
-      externalTransactionReference: 'TOPUP-TX-999',
-      eventType: 'success',
-      payload: { billAmount: '100.00' },
-      signatureValid: true,
-    });
-    expect(ack.duplicate).toBe(false);
-    expect(ack.processingStatus).toBe(CallbackProcessingStatus.PROCESSED);
-    expect(ack.paymentStatus).toBe(PaymentStatus.COMPLETED);
-
-    // Duplicate delivery with same externalEventId is safely ignored (BR-BIL-04)
-    const dupAck = await h.service.processBillerCallback({
-      billerCode: 'TOPUPNET',
-      externalEventId: 'evt-valid-ok-1',
-      externalTransactionReference: 'TOPUP-TX-999',
-      eventType: 'success',
-      payload: { billAmount: '100.00' },
-      signatureValid: true,
-    });
-    expect(dupAck.duplicate).toBe(true);
-    expect(dupAck.processingStatus).toBe(
-      CallbackProcessingStatus.DUPLICATE_IGNORED,
+    const racedPayment = [...h.payments.values()].find(
+      (p) => p.idempotencyKey === 'idem-def04-race-001',
     );
-    expect(h.financialGatewayMock.settleHold).toHaveBeenCalledTimes(2);
+    expect(racedPayment?.status).toBe(PaymentStatus.REJECTED);
+
+    // DEF-08: BillerIntegrationException(BILLER_UNAVAILABLE, 503) maps to UNKNOWN (NOT REJECTED)
+    vi.mocked(h.billerGatewayMock.executePayment).mockRejectedValueOnce(
+      new BillerIntegrationException(
+        BillerIntegrationErrorCode.BILLER_UNAVAILABLE,
+        'ElectroCo upstream 503',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      ),
+    );
+    const unavailable = await h.service.initiatePayment(
+      customerActor,
+      'idem-def08-unavail-001',
+      {
+        billerId: '1',
+        billReference: 'MTR-503',
+        billAmount: '100.00',
+      },
+    );
+    expect(unavailable.payment.status).toBe(PaymentStatus.UNKNOWN);
+    expect(h.financialGatewayMock.releaseHold).not.toHaveBeenCalled();
   });
 
   it('supports UC-02 Mode 1 (Agent Wallet) and Mode 2 (Customer Wallet with OTP approval & lock on 3 wrong attempts)', async () => {

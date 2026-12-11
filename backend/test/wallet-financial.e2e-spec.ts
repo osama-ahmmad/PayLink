@@ -22,6 +22,7 @@ import { Prisma } from '../src/generated/prisma/client.js';
 import { hashPassword } from '../src/modules/identity-administration/users/utils/password-hasher.util.js';
 import { LedgerService } from '../src/modules/wallet-financial/ledger/ledger.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { createE2eTestIds } from './helpers/e2e-test-ids.js';
 
 describe('Wallet & Financial Management (e2e)', () => {
   let app: INestApplication;
@@ -29,14 +30,17 @@ describe('Wallet & Financial Management (e2e)', () => {
   let ledgerService: LedgerService;
 
   const previousJwtSecret = process.env.JWT_SECRET;
-  const runSuffix = String(Date.now()).slice(-7);
+  const ids = createE2eTestIds('wf');
   const password = 'PayLinkWallet!2026';
 
-  const adminPhone = `018${runSuffix}1`;
-  const supportPhone = `018${runSuffix}2`;
-  const customerAPhone = `018${runSuffix}3`;
-  const customerBPhone = `018${runSuffix}4`;
-  const agentPhone = `018${runSuffix}5`;
+  const adminPhone = ids.phoneNumber();
+  const supportPhone = ids.phoneNumber();
+  const customerAPhone = ids.phoneNumber();
+  const customerBPhone = ids.phoneNumber();
+  const agentPhone = ids.phoneNumber();
+
+  const createdBillerIds: bigint[] = [];
+  const createdPromotionIds: bigint[] = [];
 
   let adminToken: string;
   let supportToken: string;
@@ -79,7 +83,7 @@ describe('Wallet & Financial Management (e2e)', () => {
     await prisma.user.create({
       data: {
         phoneNumber: adminPhone,
-        email: `wf-admin.${runSuffix}@paylink.test`,
+        email: ids.email('admin'),
         fullName: 'WF E2E Admin',
         passwordHash,
         role: UserRole.ADMIN,
@@ -92,7 +96,7 @@ describe('Wallet & Financial Management (e2e)', () => {
     await prisma.user.create({
       data: {
         phoneNumber: supportPhone,
-        email: `wf-support.${runSuffix}@paylink.test`,
+        email: ids.email('support'),
         fullName: 'WF E2E Support',
         passwordHash,
         role: UserRole.SUPPORT,
@@ -122,7 +126,7 @@ describe('Wallet & Financial Management (e2e)', () => {
         phoneNumber: customerAPhone,
         fullName: 'WF Customer Alpha',
         password,
-        email: `wf-alpha.${runSuffix}@paylink.test`,
+        email: ids.email('alpha'),
       })
       .expect(201);
     customerAUserId = BigInt(regA.body.data.id);
@@ -134,7 +138,7 @@ describe('Wallet & Financial Management (e2e)', () => {
         phoneNumber: customerBPhone,
         fullName: 'WF Customer Beta',
         password,
-        email: `wf-beta.${runSuffix}@paylink.test`,
+        email: ids.email('beta'),
       })
       .expect(201);
     customerBUserId = BigInt(regB.body.data.id);
@@ -149,7 +153,7 @@ describe('Wallet & Financial Management (e2e)', () => {
         fullName: 'WF Retail Agent',
         password,
         role: UserRole.AGENT,
-        email: `wf-agent.${runSuffix}@paylink.test`,
+        email: ids.email('agent'),
       })
       .expect(201);
     agentUserId = BigInt(provAgent.body.data.id);
@@ -177,7 +181,7 @@ describe('Wallet & Financial Management (e2e)', () => {
     // Seed isolated Billers for fee calculation & payment contract tests
     const electro = await prisma.biller.create({
       data: {
-        code: `ELECTROCO_${runSuffix}`,
+        code: ids.billerCode('ELECTRO'),
         name: 'ElectroCo',
         category: 'ELECTRICITY',
         protocol: BillerProtocol.REST_SYNC,
@@ -186,10 +190,11 @@ describe('Wallet & Financial Management (e2e)', () => {
       },
     });
     electroBillerId = electro.id;
+    createdBillerIds.push(electroBillerId);
 
     const topUpNet = await prisma.biller.create({
       data: {
-        code: `TOPUPNET_${runSuffix}`,
+        code: ids.billerCode('TOPUP'),
         name: 'TopUpNet',
         category: 'MOBILE',
         protocol: BillerProtocol.REST_ASYNC,
@@ -198,10 +203,11 @@ describe('Wallet & Financial Management (e2e)', () => {
       },
     });
     topUpNetBillerId = topUpNet.id;
+    createdBillerIds.push(topUpNetBillerId);
 
     const netCo = await prisma.biller.create({
       data: {
-        code: `NETCO_${runSuffix}`,
+        code: ids.billerCode('NETCO'),
         name: 'NetCo',
         category: 'INTERNET',
         protocol: BillerProtocol.BATCH_CSV,
@@ -210,9 +216,27 @@ describe('Wallet & Financial Management (e2e)', () => {
       },
     });
     netCoBillerId = netCo.id;
+    createdBillerIds.push(netCoBillerId);
   });
 
   afterAll(async () => {
+    // Clean up mutable configuration records scoped strictly to this suite.
+    // Posted journal_transactions, ledger_entries, terminal wallet_funding_transactions,
+    // and their FK-referenced wallets/users/payments/billers are intentionally preserved
+    // to honor PostgreSQL immutability triggers and ON DELETE RESTRICT policies.
+    if (prisma) {
+      if (createdPromotionIds.length > 0) {
+        await prisma.promotion.deleteMany({
+          where: { id: { in: createdPromotionIds } },
+        });
+      }
+      if (createdBillerIds.length > 0) {
+        await prisma.feeConfiguration.deleteMany({
+          where: { billerId: { in: createdBillerIds } },
+        });
+      }
+    }
+
     if (app) {
       await app.close();
     }
@@ -283,7 +307,7 @@ describe('Wallet & Financial Management (e2e)', () => {
       await request(app.getHttpServer())
         .post('/api/v1/wallets/me/top-ups/card')
         .set('Authorization', `Bearer ${customerAToken}`)
-        .set('Idempotency-Key', `card-low-${runSuffix}`)
+        .set('Idempotency-Key', ids.idempotencyKey('card-low'))
         .send({
           amount: '4.99',
           cardPan: '4111-1111-1111-1111',
@@ -296,7 +320,7 @@ describe('Wallet & Financial Management (e2e)', () => {
       await request(app.getHttpServer())
         .post('/api/v1/wallets/me/top-ups/card')
         .set('Authorization', `Bearer ${customerAToken}`)
-        .set('Idempotency-Key', `card-badluhn-${runSuffix}`)
+        .set('Idempotency-Key', ids.idempotencyKey('card-badluhn'))
         .send({
           amount: '100.00',
           cardPan: '4111-1111-1111-1112',
@@ -307,7 +331,7 @@ describe('Wallet & Financial Management (e2e)', () => {
         .expect(400);
 
       // Deterministic simulated card decline (4000-0000-0000-0002)
-      const declineKey = `card-decline-${runSuffix}`;
+      const declineKey = ids.idempotencyKey('card-decline');
       await request(app.getHttpServer())
         .post('/api/v1/wallets/me/top-ups/card')
         .set('Authorization', `Bearer ${customerAToken}`)
@@ -337,7 +361,7 @@ describe('Wallet & Financial Management (e2e)', () => {
     });
 
     it('processes simulated card top-up atomically, supports idempotent replay, and rejects conflicting key reuse', async () => {
-      const topUpKey = `card-ok-${runSuffix}`;
+      const topUpKey = ids.idempotencyKey('card-ok');
       const res = await request(app.getHttpServer())
         .post('/api/v1/wallets/me/top-ups/card')
         .set('Authorization', `Bearer ${customerAToken}`)
@@ -426,7 +450,7 @@ describe('Wallet & Financial Management (e2e)', () => {
       const velRes = await request(app.getHttpServer())
         .post('/api/v1/wallets/me/top-ups/card')
         .set('Authorization', `Bearer ${customerBToken}`)
-        .set('Idempotency-Key', `vel-topup-${runSuffix}`)
+        .set('Idempotency-Key', ids.idempotencyKey('vel-topup'))
         .send({
           amount: '50.00',
           cardPan: '4111-1111-1111-1111',
@@ -450,7 +474,7 @@ describe('Wallet & Financial Management (e2e)', () => {
       await request(app.getHttpServer())
         .post('/api/v1/wallets/me/top-ups/card')
         .set('Authorization', `Bearer ${customerBToken}`)
-        .set('Idempotency-Key', `blocked-topup-${runSuffix}`)
+        .set('Idempotency-Key', ids.idempotencyKey('blocked-topup'))
         .send({
           amount: '50.00',
           cardPan: '4111-1111-1111-1111',
@@ -477,7 +501,7 @@ describe('Wallet & Financial Management (e2e)', () => {
       await request(app.getHttpServer())
         .post('/api/v1/wallets/agent/cash-top-up')
         .set('Authorization', `Bearer ${customerAToken}`)
-        .set('Idempotency-Key', `forb-agt-${runSuffix}`)
+        .set('Idempotency-Key', ids.idempotencyKey('forb-agt'))
         .send({ customerPhoneNumber: customerBPhone, amount: '100.00' })
         .expect(403);
 
@@ -490,7 +514,7 @@ describe('Wallet & Financial Management (e2e)', () => {
       const lowRes = await request(app.getHttpServer())
         .post('/api/v1/wallets/agent/cash-top-up')
         .set('Authorization', `Bearer ${agentToken}`)
-        .set('Idempotency-Key', `agt-low-${runSuffix}`)
+        .set('Idempotency-Key', ids.idempotencyKey('agt-low'))
         .send({ customerPhoneNumber: customerBPhone, amount: '200.00' })
         .expect(422);
       expect(lowRes.body.error.code).toBe('INSUFFICIENT_FUNDS');
@@ -501,7 +525,7 @@ describe('Wallet & Financial Management (e2e)', () => {
       await request(app.getHttpServer())
         .post('/api/v1/wallets/me/top-ups/card')
         .set('Authorization', `Bearer ${agentToken}`)
-        .set('Idempotency-Key', `agt-card-${runSuffix}`)
+        .set('Idempotency-Key', ids.idempotencyKey('agt-card'))
         .send({
           amount: '2000.00',
           cardPan: '4111-1111-1111-1111',
@@ -512,7 +536,7 @@ describe('Wallet & Financial Management (e2e)', () => {
         .expect(200);
 
       // Agent transfers 500.00 EGP cash deposit to Customer B
-      const cashKey = `agt-cash-${runSuffix}`;
+      const cashKey = ids.idempotencyKey('agt-cash');
       const cashRes = await request(app.getHttpServer())
         .post('/api/v1/wallets/agent/cash-top-up')
         .set('Authorization', `Bearer ${agentToken}`)
@@ -657,7 +681,7 @@ describe('Wallet & Financial Management (e2e)', () => {
       expect(netHigh.body.data.serviceFee).toBe('4.00');
 
       // Active zero-fee promotion overrides fee and agent commission to 0.00 (BR-FEE-04, BR-FEE-05)
-      await prisma.promotion.create({
+      const promo = await prisma.promotion.create({
         data: {
           billerId: netCoBillerId,
           isPromoActive: true,
@@ -666,6 +690,7 @@ describe('Wallet & Financial Management (e2e)', () => {
           promoEndsAt: new Date(Date.now() + 3_600_000),
         },
       });
+      createdPromotionIds.push(promo.id);
 
       const promoPreview = await request(app.getHttpServer())
         .post('/api/v1/fees/preview')
@@ -690,7 +715,7 @@ describe('Wallet & Financial Management (e2e)', () => {
     it('rejects unbalanced journal posting with zero partial database records', async () => {
       const accounts =
         await ledgerService.getWalletLedgerAccounts(customerAWalletId);
-      const ref = `JRN-UNBAL-${runSuffix}`;
+      const ref = ids.reference('JRN-UNBAL');
 
       await expect(
         ledgerService.postBalancedJournal({
@@ -725,8 +750,8 @@ describe('Wallet & Financial Management (e2e)', () => {
           initiatedByUserId: customerAUserId,
           payerWalletId: customerAWalletId,
           agentWalletId: agentWalletId,
-          idempotencyKey: `pay-e2e-${runSuffix}-1`,
-          paymentReference: `PAY-E2E-${runSuffix}-1`,
+          idempotencyKey: ids.idempotencyKey('pay-1'),
+          paymentReference: ids.reference('PAY-E2E-1'),
           billReference: 'MTR-10001',
           billAmount: new Prisma.Decimal('350.00'),
           serviceFee: new Prisma.Decimal('2.50'),
@@ -737,11 +762,12 @@ describe('Wallet & Financial Management (e2e)', () => {
       });
 
       // 1. Hold funds (1000.00 available -> 647.50 available, 352.50 held)
+      const holdRef1 = ids.reference('HOLD-1');
       const holdRes = await ledgerService.holdFundsForPayment({
         paymentId: payment1.id,
         payerWalletId: customerAWalletId,
         totalAmount: '352.50',
-        referenceNumber: `HOLD-${runSuffix}-1`,
+        referenceNumber: holdRef1,
       });
       expect(holdRes.idempotentReplay).toBe(false);
       expect(holdRes.walletBalance.availableBalance).toBe('647.50');
@@ -752,7 +778,7 @@ describe('Wallet & Financial Management (e2e)', () => {
         paymentId: payment1.id,
         payerWalletId: customerAWalletId,
         totalAmount: '352.50',
-        referenceNumber: `HOLD-${runSuffix}-1`,
+        referenceNumber: holdRef1,
       });
       expect(holdReplay.idempotentReplay).toBe(true);
       expect(holdReplay.walletBalance.availableBalance).toBe('647.50');
@@ -762,7 +788,7 @@ describe('Wallet & Financial Management (e2e)', () => {
         paymentId: payment1.id,
         payerWalletId: customerAWalletId,
         totalAmount: '352.50',
-        referenceNumber: `REL-${runSuffix}-1`,
+        referenceNumber: ids.reference('REL-1'),
         reason: 'Simulated biller refusal',
       });
       expect(releaseRes.walletBalance.availableBalance).toBe('1000.00');
@@ -775,8 +801,8 @@ describe('Wallet & Financial Management (e2e)', () => {
           initiatedByUserId: agentUserId,
           payerWalletId: customerAWalletId,
           agentWalletId: agentWalletId,
-          idempotencyKey: `pay-e2e-${runSuffix}-2`,
-          paymentReference: `PAY-E2E-${runSuffix}-2`,
+          idempotencyKey: ids.idempotencyKey('pay-2'),
+          paymentReference: ids.reference('PAY-E2E-2'),
           billReference: 'MTR-10002',
           billAmount: new Prisma.Decimal('350.00'),
           serviceFee: new Prisma.Decimal('2.50'),
@@ -791,7 +817,7 @@ describe('Wallet & Financial Management (e2e)', () => {
         paymentId: payment2.id,
         payerWalletId: customerAWalletId,
         totalAmount: '352.50',
-        referenceNumber: `HOLD-${runSuffix}-2`,
+        referenceNumber: ids.reference('HOLD-2'),
       });
 
       const settleRes = await ledgerService.settlePaymentHold({
@@ -801,7 +827,7 @@ describe('Wallet & Financial Management (e2e)', () => {
         serviceFee: '2.50',
         agentWalletId: agentWalletId,
         agentCommission: '1.00',
-        referenceNumber: `SETTLE-${runSuffix}-2`,
+        referenceNumber: ids.reference('SETTLE-2'),
       });
       expect(settleRes.payerWalletBalance.availableBalance).toBe('647.50');
       expect(settleRes.payerWalletBalance.heldBalance).toBe('0.00');
@@ -834,7 +860,7 @@ describe('Wallet & Financial Management (e2e)', () => {
         refundTransactionId: refundTx.id,
         recipientWalletId: customerAWalletId,
         refundAmount: '350.00',
-        referenceNumber: `REFUND-${runSuffix}-2`,
+        referenceNumber: ids.reference('REFUND-2'),
       });
       // Customer A: 647.50 + 350.00 = 997.50 (2.50 service fee retained!)
       expect(refundRes.walletBalance.availableBalance).toBe('997.50');

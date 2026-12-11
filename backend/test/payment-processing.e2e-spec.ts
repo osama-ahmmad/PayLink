@@ -19,13 +19,17 @@ import {
 } from '../src/common/enums/domain.enums.js';
 import { DomainErrorCode } from '../src/common/exceptions/domain.exception.js';
 import { Prisma } from '../src/generated/prisma/client.js';
+import { BillerAdapterFactory } from '../src/modules/biller-management/billers/adapters/biller-adapter.factory.js';
 import type {
   BillerAdapter,
   BillerPaymentExecutionRequest,
   BillerPaymentResponse,
 } from '../src/modules/biller-management/billers/interfaces/biller-adapter.interface.js';
 import { hashPassword } from '../src/modules/identity-administration/users/utils/password-hasher.util.js';
-import { PAYMENT_BILLER_ADAPTERS } from '../src/modules/payment-processing/common/payment-biller.gateway.js';
+import {
+  BILLER_CALLBACK_SIGNATURE_HEADER,
+  computeBillerCallbackSignature,
+} from '../src/modules/payment-processing/common/payment-callback-signature.verifier.js';
 import {
   PAYMENT_FINANCIAL_GATEWAY,
   type PaymentFinancialGateway,
@@ -33,19 +37,22 @@ import {
 import { PAYMENT_BILLER_TIMEOUT_MS } from '../src/modules/payment-processing/payments/policies/payment-retry.policy.js';
 import { NotificationsService } from '../src/modules/supporting/notifications/notifications.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { createE2eTestIds } from './helpers/e2e-test-ids.js';
 
 describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refunds (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
 
   const previousJwtSecret = process.env.JWT_SECRET;
-  const runSuffix = String(Date.now()).slice(-7);
+  const previousCallbackSecret = process.env.BILLER_CALLBACK_SECRET;
+  const callbackHmacSecret = 'paylink_payment_e2e_callback_hmac_secret_2026';
+  const ids = createE2eTestIds('pp');
   const password = 'PayLinkTest!2026';
 
-  const customerAPhone = `018${runSuffix}1`;
-  const customerBPhone = `018${runSuffix}2`;
-  const agentPhone = `018${runSuffix}3`;
-  const supportPhone = `018${runSuffix}4`;
+  const customerAPhone = ids.phoneNumber();
+  const customerBPhone = ids.phoneNumber();
+  const agentPhone = ids.phoneNumber();
+  const supportPhone = ids.phoneNumber();
 
   const createdUserIds: bigint[] = [];
   const createdBillerIds: bigint[] = [];
@@ -69,10 +76,10 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
   let disabledBillerId: bigint;
   let aquaInquiryId: bigint;
 
-  const electroCode = `ELECTRO_${runSuffix}`;
-  const aquaCode = `AQUA_${runSuffix}`;
-  const topupCode = `TOPUP_${runSuffix}`;
-  const disabledCode = `DIS_${runSuffix}`;
+  const electroCode = ids.billerCode('ELECTRO');
+  const aquaCode = ids.billerCode('AQUA');
+  const topupCode = ids.billerCode('TOPUP');
+  const disabledCode = ids.billerCode('DIS');
 
   // Deterministic in-memory wallet balance & ledger tracking test double
   const walletBalances = new Map<
@@ -240,14 +247,27 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
   beforeAll(async () => {
     process.env.JWT_SECRET =
       'paylink_payment_e2e_secret_minimum_32_characters_long';
+    process.env.BILLER_CALLBACK_SECRET = callbackHmacSecret;
+
+    const testAdapters = [electroAdapter, aquaAdapter, topupAdapter];
+    const mockAdapterFactory = {
+      resolveAdapter: (target: { code: string }) => {
+        const match = testAdapters.find((a) => a.supports(target.code));
+        if (!match) {
+          throw new Error(`No test adapter for ${target.code}`);
+        }
+        return match;
+      },
+      listRegisteredAdapters: () => testAdapters,
+    };
 
     const moduleFixture = await Test.createTestingModule({
       imports: [AppModule],
     })
       .overrideProvider(PAYMENT_FINANCIAL_GATEWAY)
       .useValue(mockFinancialGateway)
-      .overrideProvider(PAYMENT_BILLER_ADAPTERS)
-      .useValue([electroAdapter, aquaAdapter, topupAdapter])
+      .overrideProvider(BillerAdapterFactory)
+      .useValue(mockAdapterFactory)
       .overrideProvider(PAYMENT_BILLER_TIMEOUT_MS)
       .useValue(60)
       .overrideProvider(NotificationsService)
@@ -265,7 +285,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
       .send({
         phoneNumber: customerAPhone,
         fullName: 'Payment E2E Customer A',
-        email: `pay.a.${runSuffix}@paylink.test`,
+        email: ids.email('cust-a'),
         password,
       })
       .expect(201);
@@ -278,7 +298,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
       .send({
         phoneNumber: customerBPhone,
         fullName: 'Payment E2E Customer B',
-        email: `pay.b.${runSuffix}@paylink.test`,
+        email: ids.email('cust-b'),
         password,
       })
       .expect(201);
@@ -290,7 +310,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     const agentUser = await prisma.user.create({
       data: {
         phoneNumber: agentPhone,
-        email: `pay.agent.${runSuffix}@paylink.test`,
+        email: ids.email('agent'),
         fullName: 'Payment E2E Agent',
         passwordHash,
         role: UserRole.AGENT,
@@ -310,7 +330,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     const supportUser = await prisma.user.create({
       data: {
         phoneNumber: supportPhone,
-        email: `pay.support.${runSuffix}@paylink.test`,
+        email: ids.email('support'),
         fullName: 'Payment E2E Support',
         passwordHash,
         role: UserRole.SUPPORT,
@@ -389,7 +409,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
       data: {
         billerId: aquaBillerId,
         requestedByUserId: customerAId,
-        inquiryReference: `INQ-AQUA-${runSuffix}`,
+        inquiryReference: ids.reference('INQ-AQUA'),
         billReference: 'WATER-MTR-100',
         inquiryData: { meter: 'WATER-MTR-100' },
         outstandingAmount: new Prisma.Decimal('120.00'),
@@ -485,6 +505,11 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     } else {
       process.env.JWT_SECRET = previousJwtSecret;
     }
+    if (previousCallbackSecret === undefined) {
+      delete process.env.BILLER_CALLBACK_SECRET;
+    } else {
+      process.env.BILLER_CALLBACK_SECRET = previousCallbackSecret;
+    }
   });
 
   let completedPaymentId: string;
@@ -504,7 +529,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     await request(app.getHttpServer())
       .post('/api/v1/payments')
       .set('Authorization', `Bearer ${supportToken}`)
-      .set('Idempotency-Key', `idem-forbid-${runSuffix}`)
+      .set('Idempotency-Key', ids.idempotencyKey('forbid'))
       .send({
         billerId: electroBillerId.toString(),
         billReference: 'MTR-SUP',
@@ -525,7 +550,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
   });
 
   it('executes personal bill payment end-to-end (200 OK), supports idempotent replay without double charge, and enforces ownership on reads', async () => {
-    const idemKey = `idem-e2e-happy-${runSuffix}`;
+    const idemKey = ids.idempotencyKey('happy');
     const holdsBefore = holdCalls;
     const settlesBefore = settleCalls;
 
@@ -604,7 +629,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     const disRes = await request(app.getHttpServer())
       .post('/api/v1/payments')
       .set('Authorization', `Bearer ${customerAToken}`)
-      .set('Idempotency-Key', `idem-dis-${runSuffix}`)
+      .set('Idempotency-Key', ids.idempotencyKey('dis'))
       .send({
         billerId: disabledBillerId.toString(),
         billReference: 'MTR-DIS',
@@ -616,7 +641,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     await request(app.getHttpServer())
       .post('/api/v1/payments')
       .set('Authorization', `Bearer ${customerAToken}`)
-      .set('Idempotency-Key', `idem-aqua-over-${runSuffix}`)
+      .set('Idempotency-Key', ids.idempotencyKey('aqua-over'))
       .send({
         billerId: aquaBillerId.toString(),
         billInquiryId: aquaInquiryId.toString(),
@@ -629,7 +654,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     const minLimitRes = await request(app.getHttpServer())
       .post('/api/v1/payments')
       .set('Authorization', `Bearer ${customerAToken}`)
-      .set('Idempotency-Key', `idem-min-lim-${runSuffix}`)
+      .set('Idempotency-Key', ids.idempotencyKey('min-lim'))
       .send({
         billerId: electroBillerId.toString(),
         billReference: 'MTR-SMALL',
@@ -647,7 +672,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     const refused = await request(app.getHttpServer())
       .post('/api/v1/payments')
       .set('Authorization', `Bearer ${customerAToken}`)
-      .set('Idempotency-Key', `idem-aqua-refuse-${runSuffix}`)
+      .set('Idempotency-Key', ids.idempotencyKey('aqua-refuse'))
       .send({
         billerId: aquaBillerId.toString(),
         billReference: 'WATER-BAD',
@@ -666,7 +691,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     const stuck = await request(app.getHttpServer())
       .post('/api/v1/payments')
       .set('Authorization', `Bearer ${customerAToken}`)
-      .set('Idempotency-Key', `idem-aqua-stuck-${runSuffix}`)
+      .set('Idempotency-Key', ids.idempotencyKey('aqua-stuck'))
       .send({
         billerId: aquaBillerId.toString(),
         billReference: 'WATER-STUCK',
@@ -686,7 +711,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
   it('preserves consistent Payment and history state when financial settlement transaction rolls back', async () => {
     failNextSettleOnce = true;
 
-    const idemKey = `idem-settle-fail-${runSuffix}`;
+    const idemKey = ids.idempotencyKey('settle-fail');
     await request(app.getHttpServer())
       .post('/api/v1/payments')
       .set('Authorization', `Bearer ${agentToken}`)
@@ -717,7 +742,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     const timedOut = await request(app.getHttpServer())
       .post('/api/v1/payments')
       .set('Authorization', `Bearer ${agentToken}`)
-      .set('Idempotency-Key', `idem-timeout-e2e-${runSuffix}`)
+      .set('Idempotency-Key', ids.idempotencyKey('timeout'))
       .send({
         billerId: electroBillerId.toString(),
         billReference: 'MTR-TIMEOUT',
@@ -765,7 +790,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     const asyncRes = await request(app.getHttpServer())
       .post('/api/v1/payments')
       .set('Authorization', `Bearer ${agentToken}`)
-      .set('Idempotency-Key', `idem-topup-e2e-${runSuffix}`)
+      .set('Idempotency-Key', ids.idempotencyKey('topup'))
       .send({
         billerId: topupBillerId.toString(),
         billReference: '01099887766',
@@ -776,29 +801,34 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     expect(asyncRes.body.data.status).toBe(PaymentStatus.SENT_TO_BILLER);
     const extRef = asyncRes.body.data.externalTransactionReference as string;
 
-    // Invalid signature -> 401
+    // Invalid/missing HMAC signature (even with signatureValid: true) -> 401
     await request(app.getHttpServer())
       .post(`/api/v1/payments/callbacks/${topupCode}`)
       .send({
-        externalEventId: `evt-invalid-${runSuffix}`,
-        externalTransactionReference: extRef,
-        eventType: 'success',
-        payload: { billAmount: '75.00' },
-        signatureValid: false,
-      })
-      .expect(401);
-
-    // Valid callback -> 200 PROCESSED & payment COMPLETED
-    const settlesBefore = settleCalls;
-    const okCb = await request(app.getHttpServer())
-      .post(`/api/v1/payments/callbacks/${topupCode}`)
-      .send({
-        externalEventId: `evt-valid-${runSuffix}`,
+        externalEventId: ids.reference('EVT-INVALID'),
         externalTransactionReference: extRef,
         eventType: 'success',
         payload: { billAmount: '75.00' },
         signatureValid: true,
       })
+      .expect(401);
+
+    // Valid HMAC-signed callback -> 200 PROCESSED & payment COMPLETED
+    const settlesBefore = settleCalls;
+    const validCbBody = {
+      externalEventId: ids.reference('EVT-VALID'),
+      externalTransactionReference: extRef,
+      eventType: 'success',
+      payload: { billAmount: '75.00' },
+    };
+    const validCbSig = computeBillerCallbackSignature(
+      { billerCode: topupCode, ...validCbBody },
+      callbackHmacSecret,
+    );
+    const okCb = await request(app.getHttpServer())
+      .post(`/api/v1/payments/callbacks/${topupCode}`)
+      .set(BILLER_CALLBACK_SIGNATURE_HEADER, validCbSig)
+      .send(validCbBody)
       .expect(200);
 
     expect(okCb.body.data.acknowledged).toBe(true);
@@ -812,13 +842,8 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     // Duplicate callback -> 200 DUPLICATE_IGNORED & zero extra settlement
     const dupCb = await request(app.getHttpServer())
       .post(`/api/v1/payments/callbacks/${topupCode}`)
-      .send({
-        externalEventId: `evt-valid-${runSuffix}`,
-        externalTransactionReference: extRef,
-        eventType: 'success',
-        payload: { billAmount: '75.00' },
-        signatureValid: true,
-      })
+      .set(BILLER_CALLBACK_SIGNATURE_HEADER, validCbSig)
+      .send(validCbBody)
       .expect(200);
     expect(dupCb.body.data.duplicate).toBe(true);
     expect(dupCb.body.data.processingStatus).toBe(
@@ -833,7 +858,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     const pending = await request(app.getHttpServer())
       .post('/api/v1/payments')
       .set('Authorization', `Bearer ${agentToken}`)
-      .set('Idempotency-Key', `idem-agent-otp-e2e-${runSuffix}`)
+      .set('Idempotency-Key', ids.idempotencyKey('agent-otp'))
       .send({
         billerId: electroBillerId.toString(),
         billReference: 'MTR-AGENT-OTP',

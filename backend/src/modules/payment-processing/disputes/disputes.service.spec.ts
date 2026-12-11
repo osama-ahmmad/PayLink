@@ -37,6 +37,11 @@ function createDisputeHarness(
     }
   >();
 
+  const refundByTicketId = new Map<
+    bigint,
+    { id: bigint; status: RefundStatus }
+  >();
+
   const payment: InternalPaymentWorkflowContext = {
     id: 100n,
     billerId: 1n,
@@ -63,20 +68,28 @@ function createDisputeHarness(
       findUnique: vi.fn(
         async ({
           where,
+          include,
         }: {
           where: { id?: bigint; paymentId?: bigint };
+          include?: { refundTransaction?: unknown };
         }) => {
-          if (where.id !== undefined) {
-            return tickets.get(where.id) ?? null;
+          const found =
+            where.id !== undefined
+              ? (tickets.get(where.id) ?? null)
+              : where.paymentId !== undefined
+                ? ([...tickets.values()].find(
+                    (t) => t.paymentId === where.paymentId,
+                  ) ?? null)
+                : null;
+          if (!found) {
+            return null;
           }
-          if (where.paymentId !== undefined) {
-            return (
-              [...tickets.values()].find(
-                (t) => t.paymentId === where.paymentId,
-              ) ?? null
-            );
-          }
-          return null;
+          return include?.refundTransaction
+            ? {
+                ...found,
+                refundTransaction: refundByTicketId.get(found.id) ?? null,
+              }
+            : found;
         },
       ),
       findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: bigint } }) => {
@@ -167,7 +180,7 @@ function createDisputeHarness(
     notificationsServiceMock as unknown as NotificationsService,
   );
 
-  return { service, tickets, refundsServiceMock };
+  return { service, tickets, refundByTicketId, refundsServiceMock };
 }
 
 describe('DisputesService', () => {
@@ -262,6 +275,70 @@ describe('DisputesService', () => {
       nonCompletedHarness.service.openDispute(customerActor, {
         paymentId: '100',
         reason: 'Cannot dispute already refunded payment',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('DEF-06: retries refund cleanly on an APPROVED dispute whose previous refund FAILED without double-approving', async () => {
+    const h = createDisputeHarness();
+
+    const opened = await h.service.openDispute(customerActor, {
+      paymentId: '100',
+      reason: 'Wrong meter dispute for retry test',
+    });
+
+    // Simulate initial refund failure after dispute was APPROVED
+    h.refundsServiceMock.executeCompletedPaymentRefund.mockImplementationOnce(
+      async () => {
+        h.refundByTicketId.set(opened.id, {
+          id: 901n,
+          status: RefundStatus.FAILED,
+        });
+        throw new Error('Transient refund ledger failure');
+      },
+    );
+
+    await expect(
+      h.service.approveDispute(opened.id, supportActor, {
+        notes: 'Initial approval attempt',
+      }),
+    ).rejects.toThrow('Transient refund ledger failure');
+
+    expect(h.tickets.get(opened.id)?.status).toBe(DisputeStatus.APPROVED);
+
+    // Retry approveDispute succeeds cleanly once refund succeeds
+    h.refundsServiceMock.executeCompletedPaymentRefund.mockImplementationOnce(
+      async () => {
+        h.refundByTicketId.set(opened.id, {
+          id: 901n,
+          status: RefundStatus.COMPLETED,
+        });
+        return {
+          id: 901n,
+          paymentId: 100n,
+          disputeTicketId: opened.id,
+          refundAmount: '350.00',
+          retainedServiceFee: '2.50',
+          retainedAgentCommission: '0.00',
+          status: RefundStatus.COMPLETED,
+          reason: 'Retry approval after transient failure',
+          billerCancellationStatus: BillerCancellationStatus.CONFIRMED,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+      },
+    );
+
+    const retried = await h.service.approveDispute(opened.id, supportActor, {
+      notes: 'Retry approval after transient failure',
+    });
+    expect(retried.status).toBe(DisputeStatus.APPROVED);
+    expect(retried.refundTransaction?.status).toBe(RefundStatus.COMPLETED);
+
+    // Further approval attempt after COMPLETED refund is rejected with 409 Conflict
+    await expect(
+      h.service.approveDispute(opened.id, supportActor, {
+        notes: 'Should not approve after completed refund',
       }),
     ).rejects.toBeInstanceOf(ConflictException);
   });

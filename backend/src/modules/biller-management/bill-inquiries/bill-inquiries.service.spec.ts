@@ -411,4 +411,56 @@ describe('BillInquiriesService', () => {
       code: DomainErrorCode.INVALID_STATE_TRANSITION,
     });
   });
+
+  it('DEF-03: handles 0.00 outstandingAmount without calling FeesService and supports Mode 2 allowedRequesterUserIds', async () => {
+    const { service, prisma, billersService, adapterFactory, feesService } =
+      createHarness();
+
+    billersService.getActiveBillerOrThrow.mockResolvedValueOnce(
+      electroCoBiller,
+    );
+    const mockAdapter: BillerAdapter = {
+      supports: () => true,
+      inquireBill: vi.fn().mockResolvedValue({
+        billReference: '1234567890',
+        outstandingAmount: '0.00',
+        rawData: { paid: true },
+      }),
+      executePayment: vi.fn(),
+      queryPaymentStatus: vi.fn(),
+      notifyCancellation: vi.fn(),
+    };
+    adapterFactory.resolveAdapter.mockReturnValueOnce(mockAdapter);
+    prisma.billInquiry.create.mockResolvedValueOnce(
+      makeInquiryRow({
+        outstandingAmount: new Prisma.Decimal('0.00'),
+        feeAmount: new Prisma.Decimal('0.00'),
+        totalDue: new Prisma.Decimal('0.00'),
+      }),
+    );
+
+    const zeroResult = await service.inquireBill(customerA, {
+      billerId: '10',
+      billReference: '1234567890',
+      parameters: { meter_number: '1234567890' },
+    });
+
+    expect(zeroResult.outstandingAmount).toBe('0.00');
+    expect(zeroResult.feeAmount).toBe('0.00');
+    expect(zeroResult.totalDue).toBe('0.00');
+    expect(feesService.calculateFeeBreakdown).not.toHaveBeenCalled();
+
+    // Mode 2: agent pays an inquiry originally created by assisted customerA
+    prisma.billInquiry.findUnique.mockResolvedValueOnce(
+      makeInquiryRow({ requestedByUserId: customerA.userId }),
+    );
+    const mode2Context = await service.validateInquiryForPayment(
+      500n,
+      agentUser.userId,
+      10n,
+      undefined,
+      [agentUser.userId, customerA.userId],
+    );
+    expect(mode2Context.inquiryId).toBe(500n);
+  });
 });

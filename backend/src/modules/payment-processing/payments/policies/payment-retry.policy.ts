@@ -1,3 +1,4 @@
+import { HttpException } from '@nestjs/common';
 import type { BillerPaymentResponse } from '../../../biller-management/billers/interfaces/biller-adapter.interface.js';
 
 /**
@@ -29,6 +30,7 @@ const TRANSIENT_ERROR_CODES = new Set<string>([
   'UND_ERR_HEADERS_TIMEOUT',
   'UND_ERR_BODY_TIMEOUT',
   'BILLER_TIMEOUT',
+  'BILLER_UNAVAILABLE',
 ]);
 
 const TRANSIENT_HTTP_STATUSES = new Set<number>([408, 429, 502, 503, 504]);
@@ -102,11 +104,13 @@ export function classifyBillerError(error: unknown): BillerErrorClassification {
   }
 
   const status =
-    typeof candidate.status === 'number'
-      ? candidate.status
-      : typeof candidate.statusCode === 'number'
-        ? candidate.statusCode
-        : null;
+    error instanceof HttpException
+      ? error.getStatus()
+      : typeof candidate.status === 'number'
+        ? candidate.status
+        : typeof candidate.statusCode === 'number'
+          ? candidate.statusCode
+          : null;
 
   if (status !== null && TRANSIENT_HTTP_STATUSES.has(status)) {
     return 'TRANSIENT_RETRYABLE';

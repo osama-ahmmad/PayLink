@@ -12,23 +12,24 @@ import {
 } from '../src/common/enums/domain.enums.js';
 import { hashPassword } from '../src/modules/identity-administration/users/utils/password-hasher.util.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { createE2eTestIds } from './helpers/e2e-test-ids.js';
 
 describe('Identity & Administration (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
 
   const previousJwtSecret = process.env.JWT_SECRET;
-  const runSuffix = String(Date.now()).slice(-7);
+  const ids = createE2eTestIds('ia');
   const createdUserIds: bigint[] = [];
   const createdKycIds: bigint[] = [];
 
-  const adminPhone = `019${runSuffix}1`;
-  const supportPhone = `019${runSuffix}2`;
-  const customerAPhone = `019${runSuffix}3`;
-  const customerBPhone = `019${runSuffix}4`;
-  const customerCPhone = `019${runSuffix}5`;
-  const agentPhone = `019${runSuffix}6`;
-  const provisionedSupportPhone = `019${runSuffix}7`;
+  const adminPhone = ids.phoneNumber();
+  const supportPhone = ids.phoneNumber();
+  const customerAPhone = ids.phoneNumber();
+  const customerBPhone = ids.phoneNumber();
+  const customerCPhone = ids.phoneNumber();
+  const agentPhone = ids.phoneNumber();
+  const provisionedSupportPhone = ids.phoneNumber();
   const password = 'PayLinkTest!2026';
 
   let adminId: bigint;
@@ -58,7 +59,7 @@ describe('Identity & Administration (e2e)', () => {
     const adminUser = await prisma.user.create({
       data: {
         phoneNumber: adminPhone,
-        email: `admin.${runSuffix}@paylink.test`,
+        email: ids.email('admin'),
         fullName: 'E2E System Admin',
         passwordHash,
         role: UserRole.ADMIN,
@@ -73,7 +74,7 @@ describe('Identity & Administration (e2e)', () => {
     const supportUser = await prisma.user.create({
       data: {
         phoneNumber: supportPhone,
-        email: `support.${runSuffix}@paylink.test`,
+        email: ids.email('support'),
         fullName: 'E2E Support Staff',
         passwordHash,
         role: UserRole.SUPPORT,
@@ -155,7 +156,7 @@ describe('Identity & Administration (e2e)', () => {
           phoneNumber: customerAPhone,
           fullName: 'Customer Alpha',
           password,
-          email: `alpha.${runSuffix}@paylink.test`,
+          email: ids.email('alpha'),
         })
         .expect(201);
 
@@ -248,7 +249,7 @@ describe('Identity & Administration (e2e)', () => {
           phoneNumber: customerBPhone,
           fullName: 'Customer Beta',
           password,
-          email: `beta.${runSuffix}@paylink.test`,
+          email: ids.email('beta'),
         })
         .expect(201);
       customerBId = regB.body.data.id;
@@ -454,7 +455,7 @@ describe('Identity & Administration (e2e)', () => {
         .set('Authorization', `Bearer ${customerAToken}`)
         .send({
           documentType: 'NATIONAL_ID',
-          documentReference: `kyc/e2e/alpha/${runSuffix}`,
+          documentReference: `kyc/e2e/alpha/${ids.runToken}`,
         })
         .expect(201);
 
@@ -470,7 +471,7 @@ describe('Identity & Administration (e2e)', () => {
         .set('Authorization', `Bearer ${customerAToken}`)
         .send({
           documentType: 'PASSPORT',
-          documentReference: `kyc/e2e/alpha-dup/${runSuffix}`,
+          documentReference: `kyc/e2e/alpha-dup/${ids.runToken}`,
         })
         .expect(409);
 
@@ -539,7 +540,7 @@ describe('Identity & Administration (e2e)', () => {
         .set('Authorization', `Bearer ${customerBToken}`)
         .send({
           documentType: 'NATIONAL_ID',
-          documentReference: `kyc/e2e/beta/${runSuffix}`,
+          documentReference: `kyc/e2e/beta/${ids.runToken}`,
         })
         .expect(201);
       submissionBId = submitB.body.data.id;

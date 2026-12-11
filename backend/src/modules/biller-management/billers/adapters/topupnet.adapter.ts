@@ -151,6 +151,19 @@ export class TopUpNetAdapter implements BillerAdapter {
         PROVIDER_NAME,
       );
 
+      if (
+        response.status === 408 ||
+        response.status === 429 ||
+        response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504
+      ) {
+        return {
+          outcome: 'TIMEOUT',
+          reason: `${PROVIDER_NAME} transient upstream error (HTTP ${response.status})`,
+        };
+      }
+
       if (response.status >= 400 && response.status < 500) {
         return {
           outcome: 'REJECTED',
