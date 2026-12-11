@@ -11,6 +11,7 @@
 | 2026-11-23 | Ahmed | Design | Gemini 3 Flash – paid | [Pay_Bill_Sequence_Diagram Prompt](#prompt-05) | Generated a complete Mermaid UML sequence diagram for the "Pay a Bill" workflow covering idempotency, fee calculations, fraud check chain, wallet holds, multi-protocol biller dispatch, and success/failure/timeout paths. | Accepted |
 | 2026-11-23 | Ahmed | Design | Gemini 3 Flash – paid | [Refund_Sequence_Diagram Prompt](#prompt-06) | Generated a Mermaid UML sequence diagram for refunding failed payments, illustrating auto-release on rejection, reconciliation triggers for `UNKNOWN` status, atomic ledger release, and conflict handling. | Accepted |
 | 2026-11-23 | Ahmed | Design | Gemini 3 Flash – paid | [ER_Diagram Prompt](#prompt-07) | Database entity-relationship diagram covering PostgreSQL tables, relational constraints, ledger entry types, and keys. | Accepted |
+| 2026-12-11 | Shimaa | Phase 2 Implementation (AuditModule) | Antigravity – Gemini (High) | [AuditModule TDD Implementation Prompt](#prompt-08) | Inspected repository, schema, migrations, and all 10 caller services; implemented `AuditModule` using strict Red → Green → Refactor TDD (`AuditService`, `AuditController`, `ListAuditLogsQueryDto`, `audit-sanitizer.util`), additive PostgreSQL `trg_audit_logs_immutable` migration, `IdentityAuditBridge` direct propagation, and real PostgreSQL 17 E2E tests. | Fixed |
 
 ---
 
@@ -768,4 +769,32 @@ For example, the customer goes to an agent and pays them 1,000 EGP in cash.
 - **Initial Problem:** Default sequence diagram light background made text unreadable when viewed in VS Code's dark mode preview.
 - **Improved Prompt:** Asked to update diagram colors to dark mode.
 - **Final Result:** Added `%%{init: {'theme': 'dark'}}%%` directive and dark background containers (`rgb(30, 41, 59)`, `rgb(55, 35, 30)`, `rgb(20, 50, 35)`).
+- **Final Verdict:** Fixed.
+
+---
+
+### Prompt 08 — AuditModule TDD Implementation
+<a id="prompt-08"></a>
+<details>
+<summary>Show Prompt 08 — AuditModule TDD Implementation</summary>
+
+Implement only PayLink's `AuditModule` for Shimaa strictly according to the Student Project Brief, `SHIMAA_AUDIT_MODULE_GUIDE.md`, `PROJECT_STATUS_AND_ENHANCEMENTS.md`, `docs/requirements.md` (`FR-25`, `NFR-AUD-01`), `docs/backend/MODULE_CONTRACTS.md`, and `backend/prisma/schema.prisma`.
+Requirements:
+- Inspect `audit_logs` schema/migrations, existing `AuditModule`/`AuditService` stubs, `IdentityAuditBridge`, and all audit callers before editing.
+- Do not invent Prisma fields, enum values, method signatures, routes, or actor identifiers.
+- Persist immutable audit records atomically inside caller transactions (`tx`), implement `findByEntity` and an Admin query endpoint with pagination and RBAC, and sanitize payloads (passwords, JWTs, OTPs, provider secrets, raw sensitive KYC documents/references).
+- Preserve immutability, no-cascade deletion, and restricted PK updates via an additive migration only.
+- Apply strict TDD (RED → GREEN → REFACTOR with separate commits) and verify unit, real PostgreSQL integration/E2E, typecheck, lint, and build.
+
+</details>
+
+### Record 04 — AuditModule Integration, TypeScript 6 Narrowing, DEC-06 Refund Actor & Immutability E2E Fixes
+- **Related Entry:** Prompt Log Entry 08.
+- **Initial Prompt:** Prompt 08 — AuditModule TDD Implementation.
+- **Actual Decisions & Fixes Made During Implementation:**
+  1. **Fixed (TypeScript 6 type-guard narrowing):** The initial `isDecimalLike(value): value is { toString(): string }` guard in `audit.service.ts` caused `tsc --noEmit` to fail (`TS2488`) because every JS object has `toString()`, narrowing `Array` out of the remaining branch. Fixed by defining an explicit `DecimalLike` structural interface (`d`, `e`, `s`, `toString`) matching `serialization.util.ts`.
+  2. **Fixed (Latent `DEC-06` cross-module bug uncovered by real PostgreSQL E2E):** Running the full 7-suite E2E test suite with live `AuditService` revealed that `LedgerService.postCompletedPaymentRefund` defaulted `actorType` to human `ActorType.SUPPORT` even when `actorUserId` was `null`, violating `audit_logs_actor_user_chk` (`DEC-06`) and causing `wallet-financial.e2e-spec.ts` and `core-integration.e2e-spec.ts` (`DEF-05/06`) to fail. Fixed minimally by defaulting `actorType` to `ActorType.SYSTEM` when `actorUserId` is null/omitted while preserving `ActorType.SUPPORT` when `actorUserId` is supplied.
+  3. **Fixed (Legacy E2E cleanup hooks vs `trg_audit_logs_immutable` & `ON DELETE RESTRICT`):** Three pre-existing E2E suites (`identity-admin`, `biller-management`, `payment-processing`) deleted `auditLog`/`user` rows in `afterAll` (which only worked while `AuditService.record` was a stub). Updated their `afterAll` blocks to match `wallet-financial.e2e-spec.ts` and `core-integration.e2e-spec.ts`, preserving immutable `audit_logs` and FK-referenced `users`.
+  4. **Rejected (Breaking `RecordAuditLogInput` or bulk-editing other owners' bridge utilities):** Kept `RecordAuditLogInput` and `AuditService.record(input, tx)` 100% backward-compatible so all 10 existing caller services persisted durably with zero signature churn; removed `NotImplementedException` swallowing only from Shimaa's `IdentityAuditBridge` and deferred cleanup of Ahmed/Mohammed/Osama's bridge catches to their owners.
+- **Final Result:** `db:validate`, `typecheck`, `lint`, `build`, 36/36 unit test files (206 tests), and 7/7 real PostgreSQL 17 E2E suites (56 tests) all passed with separate RED/GREEN/REFACTOR/integration commits.
 - **Final Verdict:** Fixed.

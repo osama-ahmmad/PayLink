@@ -100,31 +100,12 @@ describe('Identity & Administration (e2e)', () => {
   });
 
   afterAll(async () => {
+    // Clean up mutable configuration records scoped to this suite while honoring
+    // PostgreSQL audit_logs immutability triggers and ON DELETE RESTRICT policies.
     if (prisma) {
       if (createdKycIds.length > 0) {
         await prisma.kycSubmission.deleteMany({
           where: { id: { in: createdKycIds } },
-        });
-      }
-      if (createdUserIds.length > 0) {
-        const wallets = await prisma.wallet.findMany({
-          where: { userId: { in: createdUserIds } },
-          select: { id: true },
-        });
-        const walletIds = wallets.map((w) => w.id);
-        if (walletIds.length > 0) {
-          await prisma.ledgerAccount.deleteMany({
-            where: { walletId: { in: walletIds } },
-          });
-          await prisma.wallet.deleteMany({
-            where: { id: { in: walletIds } },
-          });
-        }
-        await prisma.auditLog.deleteMany({
-          where: { actorUserId: { in: createdUserIds } },
-        });
-        await prisma.user.deleteMany({
-          where: { id: { in: createdUserIds } },
         });
       }
       // Restore baseline BASIC/VERIFIED limits if modified during test

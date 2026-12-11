@@ -1,4 +1,4 @@
-import { HttpStatus, NotImplementedException } from '@nestjs/common';
+import { HttpStatus } from '@nestjs/common';
 import { vi } from 'vitest';
 import {
   AccountStatus,
@@ -283,9 +283,6 @@ describe('UsersService', () => {
         deletedAt: now,
       }),
     );
-    // Also verify stub NotImplementedException from AuditService does not break operation
-    auditService.record.mockRejectedValueOnce(new NotImplementedException());
-
     const deactivated = await service.deactivateUser(
       10n,
       admin,
@@ -295,6 +292,22 @@ describe('UsersService', () => {
     expect(deactivated.status).toBe(AccountStatus.DEACTIVATED);
     expect(deactivated.deletedAt).toBeInstanceOf(Date);
     expect(tx.user.delete).not.toHaveBeenCalled();
+    expect(auditService.record).toHaveBeenCalledTimes(1);
+
+    // Mandatory audit failures must propagate to roll back the enclosing transaction
+    tx.user.findUnique.mockResolvedValueOnce(makeDbRow({ id: 11n }));
+    tx.user.update.mockResolvedValueOnce(
+      makeDbRow({
+        id: 11n,
+        status: AccountStatus.DEACTIVATED,
+        deletedAt: now,
+      }),
+    );
+    auditService.record.mockRejectedValueOnce(new Error('Audit DB write failed'));
+
+    await expect(
+      service.deactivateUser(11n, admin, 'Audit failure rollback check'),
+    ).rejects.toThrow('Audit DB write failed');
   });
 
   it('prevents administrators from changing their own role', async () => {

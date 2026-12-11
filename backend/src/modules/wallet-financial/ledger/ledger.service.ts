@@ -1369,7 +1369,11 @@ export class LedgerService {
             `Approved dispute refund #${input.refundTransactionId.toString()} (bill amount only)`,
           refundTransactionId: input.refundTransactionId,
           actorUserId: input.actorUserId ?? null,
-          actorType: input.actorType ?? ActorType.SUPPORT,
+          actorType:
+            input.actorType ??
+            (input.actorUserId !== undefined && input.actorUserId !== null
+              ? ActorType.SUPPORT
+              : ActorType.SYSTEM),
           correlationId: input.correlationId ?? referenceNumber,
           entries: [
             {

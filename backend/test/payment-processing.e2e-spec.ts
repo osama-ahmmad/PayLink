@@ -477,25 +477,8 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
           where: { id: { in: createdBillerIds } },
         });
       }
-
-      if (createdUserIds.length > 0) {
-        const wallets = await prisma.wallet.findMany({
-          where: { userId: { in: createdUserIds } },
-          select: { id: true },
-        });
-        const walletIds = wallets.map((w) => w.id);
-        if (walletIds.length > 0) {
-          await prisma.ledgerAccount.deleteMany({
-            where: { walletId: { in: walletIds } },
-          });
-          await prisma.wallet.deleteMany({
-            where: { id: { in: walletIds } },
-          });
-        }
-        await prisma.user.deleteMany({
-          where: { id: { in: createdUserIds } },
-        });
-      }
+      // Immutable audit_logs and their FK-referenced users/wallets are
+      // intentionally preserved to honor trg_audit_logs_immutable and ON DELETE RESTRICT.
     }
 
     await app?.close();
