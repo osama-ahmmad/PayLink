@@ -396,6 +396,7 @@ export class BillInquiriesService {
     requesterUserId: bigint,
     expectedBillerId?: bigint,
     tx?: PrismaTransactionClient,
+    allowedRequesterUserIds?: readonly bigint[],
   ): Promise<PaymentInquiryContextDto> {
     const db = tx ?? this.prisma;
     const row = await db.billInquiry.findUnique({
@@ -411,7 +412,11 @@ export class BillInquiriesService {
       );
     }
 
-    if (row.requestedByUserId !== requesterUserId) {
+    const allowedIds =
+      allowedRequesterUserIds && allowedRequesterUserIds.length > 0
+        ? allowedRequesterUserIds
+        : [requesterUserId];
+    if (!allowedIds.includes(row.requestedByUserId)) {
       throw new DomainException(
         DomainErrorCode.FORBIDDEN,
         'Bill inquiry does not belong to the initiating user',
@@ -576,6 +581,14 @@ export class BillInquiriesService {
     promoApplied: boolean;
     source: 'FEES_SERVICE' | 'PENDING_FEES_MODULE';
   }> {
+    if (new Prisma.Decimal(outstandingAmount).eq(0)) {
+      return {
+        serviceFee: '0.00',
+        promoApplied: false,
+        source: 'FEES_SERVICE',
+      };
+    }
+
     try {
       const breakdown = await this.feesService.calculateFeeBreakdown(
         billerId,

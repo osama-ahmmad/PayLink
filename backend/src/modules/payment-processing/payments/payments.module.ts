@@ -12,7 +12,6 @@ import { LedgerModule } from '../../wallet-financial/ledger/ledger.module.js';
 import { WalletsModule } from '../../wallet-financial/wallets/wallets.module.js';
 import {
   DefaultPaymentBillerGateway,
-  PAYMENT_BILLER_ADAPTERS,
   PAYMENT_BILLER_GATEWAY,
 } from '../common/payment-biller.gateway.js';
 import {
@@ -51,10 +50,6 @@ import { PaymentStateMachine } from './state/payment-state-machine.js';
     {
       provide: PAYMENT_FINANCIAL_GATEWAY,
       useClass: DefaultPaymentFinancialGateway,
-    },
-    {
-      provide: PAYMENT_BILLER_ADAPTERS,
-      useValue: [],
     },
     {
       provide: PAYMENT_BILLER_GATEWAY,

@@ -94,14 +94,17 @@ export class ProcessBillerCallbackDto {
   @IsObject()
   payload!: Record<string, unknown>;
 
+  @IsOptional()
   @IsBoolean()
-  signatureValid!: boolean;
+  signatureValid?: boolean;
 }
 
 /**
  * HTTP request body DTO for `POST /api/v1/payments/callbacks/:billerCode`.
  * `billerCode` is optional in the body when supplied in the route param, and if
- * provided it must match `:billerCode`.
+ * provided it must match `:billerCode`. Authenticity is verified server-side
+ * via `X-Biller-Signature` HMAC-SHA256 (DEF-07); any body `signatureValid` flag
+ * is ignored.
  */
 export class ReceiveBillerCallbackBodyDto {
   @IsOptional()
@@ -124,8 +127,9 @@ export class ReceiveBillerCallbackBodyDto {
   @IsObject()
   payload!: Record<string, unknown>;
 
+  @IsOptional()
   @IsBoolean()
-  signatureValid!: boolean;
+  signatureValid?: boolean;
 }
 
 /**

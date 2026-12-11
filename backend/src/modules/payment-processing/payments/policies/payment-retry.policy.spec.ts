@@ -1,3 +1,8 @@
+import { HttpStatus } from '@nestjs/common';
+import {
+  BillerIntegrationErrorCode,
+  BillerIntegrationException,
+} from '../../../biller-management/common/biller-integration.exception.js';
 import {
   BillerTimeoutError,
   classifyBillerError,
@@ -44,7 +49,43 @@ describe('payment-retry.policy', () => {
     expect(classifyBillerError({ name: 'AbortError' })).toBe(
       'TRANSIENT_RETRYABLE',
     );
+    expect(
+      classifyBillerError(
+        new BillerIntegrationException(
+          BillerIntegrationErrorCode.BILLER_UNAVAILABLE,
+          'Upstream 503',
+          HttpStatus.SERVICE_UNAVAILABLE,
+        ),
+      ),
+    ).toBe('TRANSIENT_RETRYABLE');
+    expect(
+      classifyBillerError(
+        new BillerIntegrationException(
+          BillerIntegrationErrorCode.BILLER_INVALID_RESPONSE,
+          'Bad gateway',
+          HttpStatus.BAD_GATEWAY,
+        ),
+      ),
+    ).toBe('TRANSIENT_RETRYABLE');
 
+    expect(
+      classifyBillerError(
+        new BillerIntegrationException(
+          BillerIntegrationErrorCode.BILLER_REJECTED,
+          'Invalid meter',
+          HttpStatus.UNPROCESSABLE_ENTITY,
+        ),
+      ),
+    ).toBe('TERMINAL_NON_RETRYABLE');
+    expect(
+      classifyBillerError(
+        new BillerIntegrationException(
+          BillerIntegrationErrorCode.BILLER_ADAPTER_NOT_FOUND,
+          'No adapter',
+          HttpStatus.NOT_IMPLEMENTED,
+        ),
+      ),
+    ).toBe('TERMINAL_NON_RETRYABLE');
     expect(classifyBillerError({ status: 400 })).toBe('TERMINAL_NON_RETRYABLE');
     expect(classifyBillerError({ status: 422 })).toBe('TERMINAL_NON_RETRYABLE');
     expect(classifyBillerError(new Error('Invalid meter number'))).toBe(

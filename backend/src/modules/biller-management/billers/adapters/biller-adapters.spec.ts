@@ -251,6 +251,51 @@ describe('External Biller Adapters & Factory', () => {
         externalTransactionReference: 'TUN-TX-77',
       });
     });
+
+    it('DEF-08: maps transient HTTP 502/503/504 responses to TIMEOUT across ElectroCo, AquaCo, and TopUpNet while preserving 4xx/Fault as REJECTED', async () => {
+      const makeTransport = (status: number, body: string): BillerHttpTransport => ({
+        fetch: vi.fn().mockResolvedValue({
+          ok: false,
+          status,
+          text: async () => body,
+        }),
+      });
+      const req = {
+        paymentReference: 'PAY-503-1',
+        billReference: 'REF-1',
+        billAmount: '100.00',
+        idempotencyKey: 'idem-503-1',
+      };
+      const ctx = { endpointConfig: { baseUrl: 'http://biller.local' } };
+
+      const electro503 = await new ElectroCoAdapter(
+        makeTransport(503, 'Service Unavailable'),
+      ).executePayment(req, ctx);
+      expect(electro503.outcome).toBe('TIMEOUT');
+
+      const electro422 = await new ElectroCoAdapter(
+        makeTransport(422, 'Rejected'),
+      ).executePayment(req, ctx);
+      expect(electro422.outcome).toBe('REJECTED');
+
+      const aqua502 = await new AquaCoAdapter(
+        makeTransport(502, 'Bad Gateway'),
+      ).executePayment(req, ctx);
+      expect(aqua502.outcome).toBe('TIMEOUT');
+
+      const aquaFault = await new AquaCoAdapter(
+        makeTransport(
+          500,
+          '<soapenv:Envelope><soapenv:Body><soapenv:Fault><faultstring>Overpayment</faultstring></soapenv:Fault></soapenv:Body></soapenv:Envelope>',
+        ),
+      ).executePayment(req, ctx);
+      expect(aquaFault.outcome).toBe('REJECTED');
+
+      const topup504 = await new TopUpNetAdapter(
+        makeTransport(504, 'Gateway Timeout'),
+      ).executePayment(req, ctx);
+      expect(topup504.outcome).toBe('TIMEOUT');
+    });
   });
 
   describe('NetCoAdapter (BATCH_CSV)', () => {

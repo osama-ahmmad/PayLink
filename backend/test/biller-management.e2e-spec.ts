@@ -17,6 +17,7 @@ import { BillInquiriesService } from '../src/modules/biller-management/bill-inqu
 import { hashPassword } from '../src/modules/identity-administration/users/utils/password-hasher.util.js';
 import { FeesService } from '../src/modules/wallet-financial/fees/fees.service.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { createE2eTestIds } from './helpers/e2e-test-ids.js';
 
 describe('Biller Management & Bill Inquiry (e2e)', () => {
   let app: INestApplication;
@@ -24,16 +25,16 @@ describe('Biller Management & Bill Inquiry (e2e)', () => {
   let billInquiriesService: BillInquiriesService;
 
   const previousJwtSecret = process.env.JWT_SECRET;
-  const runSuffix = String(Date.now()).slice(-7);
+  const ids = createE2eTestIds('bm');
   const createdUserIds: bigint[] = [];
   const createdBillerIds: bigint[] = [];
   const createdInquiryIds: bigint[] = [];
 
-  const adminPhone = `018${runSuffix}1`;
-  const supportPhone = `018${runSuffix}2`;
-  const customerAPhone = `018${runSuffix}3`;
-  const customerBPhone = `018${runSuffix}4`;
-  const agentPhone = `018${runSuffix}5`;
+  const adminPhone = ids.phoneNumber();
+  const supportPhone = ids.phoneNumber();
+  const customerAPhone = ids.phoneNumber();
+  const customerBPhone = ids.phoneNumber();
+  const agentPhone = ids.phoneNumber();
   const password = 'PayLinkTest!2026';
 
   let adminToken: string;
@@ -108,32 +109,32 @@ describe('Biller Management & Bill Inquiry (e2e)', () => {
 
     await seedUser(
       adminPhone,
-      `biller.admin.${runSuffix}@paylink.test`,
+      ids.email('admin'),
       'E2E Biller Admin',
       UserRole.ADMIN,
     );
     await seedUser(
       supportPhone,
-      `biller.support.${runSuffix}@paylink.test`,
+      ids.email('support'),
       'E2E Biller Support',
       UserRole.SUPPORT,
     );
     const customerA = await seedUser(
       customerAPhone,
-      `biller.custa.${runSuffix}@paylink.test`,
+      ids.email('custa'),
       'E2E Customer A',
       UserRole.CUSTOMER,
     );
     customerAId = customerA.id;
     await seedUser(
       customerBPhone,
-      `biller.custb.${runSuffix}@paylink.test`,
+      ids.email('custb'),
       'E2E Customer B',
       UserRole.CUSTOMER,
     );
     await seedUser(
       agentPhone,
-      `biller.agent.${runSuffix}@paylink.test`,
+      ids.email('agent'),
       'E2E Retail Agent',
       UserRole.AGENT,
     );
@@ -200,7 +201,7 @@ describe('Biller Management & Bill Inquiry (e2e)', () => {
   });
 
   it('allows ADMIN to create billers with service schemas and rejects non-admin creation with 403', async () => {
-    electroCoCode = `ELEC_${runSuffix}`;
+    electroCoCode = ids.billerCode('ELEC');
 
     await request(app.getHttpServer())
       .post('/api/v1/billers')
@@ -283,7 +284,7 @@ describe('Biller Management & Bill Inquiry (e2e)', () => {
       .post('/api/v1/billers')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
-        code: `AQUA_${runSuffix}`,
+        code: ids.billerCode('AQUA'),
         name: 'AquaCo Water',
         category: 'Water',
         protocol: BillerProtocol.SOAP_XML,
@@ -310,7 +311,7 @@ describe('Biller Management & Bill Inquiry (e2e)', () => {
       .post('/api/v1/billers')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
-        code: `TMO_${runSuffix}`,
+        code: ids.billerCode('TMO'),
         name: 'Timeout Simulation Biller',
         category: 'Electricity',
         protocol: BillerProtocol.REST_SYNC,

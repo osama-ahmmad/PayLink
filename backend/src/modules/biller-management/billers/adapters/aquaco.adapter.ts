@@ -202,6 +202,20 @@ export class AquaCoAdapter implements BillerAdapter {
       );
 
       const xml = await response.text();
+      if (
+        !xml.includes('Fault') &&
+        (response.status === 408 ||
+          response.status === 429 ||
+          response.status === 502 ||
+          response.status === 503 ||
+          response.status === 504)
+      ) {
+        return {
+          outcome: 'TIMEOUT',
+          reason: `${PROVIDER_NAME} transient upstream error (HTTP ${response.status})`,
+        };
+      }
+
       if (xml.includes('Fault') || !response.ok) {
         const fault = extractXmlTag(xml, 'faultstring');
         return {

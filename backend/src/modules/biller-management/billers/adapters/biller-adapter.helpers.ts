@@ -300,14 +300,17 @@ export function runMockPayment(
       ? config.mockBehavior.trim().toUpperCase()
       : 'SUCCESS';
 
-  if (behavior === 'TIMEOUT') {
+  if (behavior === 'TIMEOUT' || behavior === 'UNAVAILABLE') {
     return {
       outcome: 'TIMEOUT',
-      reason: `${providerLabel} mock adapter simulated a 10-second timeout`,
+      reason:
+        behavior === 'UNAVAILABLE'
+          ? `${providerLabel} mock adapter simulated transient unavailability`
+          : `${providerLabel} mock adapter simulated a 10-second timeout`,
     };
   }
 
-  if (behavior === 'REJECT' || behavior === 'UNAVAILABLE') {
+  if (behavior === 'REJECT') {
     return {
       outcome: 'REJECTED',
       reason: `${providerLabel} mock adapter simulated payment rejection`,

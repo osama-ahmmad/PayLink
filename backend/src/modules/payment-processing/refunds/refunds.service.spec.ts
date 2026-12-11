@@ -60,7 +60,7 @@ function createRefundHarness(
     id: bigint;
     paymentId: bigint;
     status: DisputeStatus;
-    refundTransaction: { id: bigint } | null;
+    refundTransaction: { id: bigint; status: RefundStatus } | null;
   } | null = {
     id: 77n,
     paymentId: 100n,
@@ -69,6 +69,7 @@ function createRefundHarness(
   };
 
   const prismaMock = {
+    $queryRaw: vi.fn(async () => [{ id: payment.id }]),
     runInTransaction: vi.fn(async <T>(fn: (tx: unknown) => Promise<T>) =>
       fn(prismaMock),
     ),
@@ -180,6 +181,7 @@ function createRefundHarness(
     service,
     refunds,
     payment,
+    prismaMock,
     financialGatewayMock,
     billerGatewayMock,
     setDisputeRow: (next: typeof disputeRow) => {
@@ -302,5 +304,48 @@ describe('RefundsService', () => {
       code: DomainErrorCode.FORBIDDEN,
     });
     expect(HttpStatus.FORBIDDEN).toBe(403);
+  });
+
+  it('DEF-05/06: locks Payment row (FOR UPDATE) and reuses a FAILED dispute RefundTransaction on retry without duplicate rows', async () => {
+    const h = createRefundHarness();
+    vi.mocked(
+      h.financialGatewayMock.postCompletedPaymentRefund,
+    ).mockRejectedValueOnce(new Error('Transient ledger failure'));
+
+    // First attempt creates RefundTransaction #1 and marks it FAILED
+    await expect(
+      h.service.executeCompletedPaymentRefund(supportActor, {
+        paymentId: '100',
+        disputeTicketId: '77',
+        reason: 'Approved dispute refund initial attempt',
+      }),
+    ).rejects.toThrow('Transient ledger failure');
+
+    expect(h.prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(h.refunds).toHaveLength(1);
+    expect(h.refunds[0]?.status).toBe(RefundStatus.FAILED);
+
+    // Link the FAILED refund onto the dispute ticket (as PostgreSQL relation would)
+    h.prismaMock.disputeTicket.findUnique.mockResolvedValueOnce({
+      id: 77n,
+      paymentId: 100n,
+      status: DisputeStatus.APPROVED,
+      refundTransaction: { id: h.refunds[0]!.id, status: RefundStatus.FAILED },
+    });
+
+    // Retry reuses RefundTransaction #1 instead of inserting a second row
+    const retried = await h.service.executeCompletedPaymentRefund(
+      supportActor,
+      {
+        paymentId: '100',
+        disputeTicketId: '77',
+        reason: 'Approved dispute refund retry',
+      },
+    );
+
+    expect(retried.id).toBe(h.refunds[0]!.id);
+    expect(retried.status).toBe(RefundStatus.COMPLETED);
+    expect(h.refunds).toHaveLength(1);
+    expect(h.prismaMock.$queryRaw).toHaveBeenCalledTimes(2);
   });
 });

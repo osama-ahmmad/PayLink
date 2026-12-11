@@ -1,4 +1,4 @@
-import { Injectable, NotImplementedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import type { DecimalAmountString } from '../../../common/types/shared-contracts.interface.js';
 import type { PrismaTransactionClient } from '../../../prisma/prisma.types.js';
 import { FeesService } from '../../wallet-financial/fees/fees.service.js';
@@ -61,9 +61,6 @@ export interface FinancialPostingResult {
  * - Payment Processing NEVER calculates fees or constructs ledger entries
  *   directly; `FeesService` and `LedgerService` remain the authoritative
  *   sources of truth.
- * - Missing high-level Ledger/Wallet posting contracts (`holdFunds`, `settleHold`,
- *   `releaseHold`, `postCompletedPaymentRefund`) are tracked for Mohammed's sprint
- *   and must never be faked as successful.
  */
 export interface PaymentFinancialGateway {
   calculateFeeBreakdown(
@@ -76,6 +73,11 @@ export interface PaymentFinancialGateway {
     walletId: bigint,
     tx?: PrismaTransactionClient,
   ): Promise<DerivedWalletBalance>;
+
+  lockWalletsForUpdate?(
+    walletIds: readonly bigint[],
+    tx: PrismaTransactionClient,
+  ): Promise<void>;
 
   holdFunds(
     input: HoldPaymentFundsInput,
@@ -124,47 +126,84 @@ export class DefaultPaymentFinancialGateway implements PaymentFinancialGateway {
     return this.ledgerService.computeWalletBalance(walletId, tx);
   }
 
-  holdFunds(
-    _input: HoldPaymentFundsInput,
-    _tx: PrismaTransactionClient,
-  ): Promise<FinancialPostingResult> {
-    return Promise.reject(
-      new NotImplementedException(
-        'Wallet/Financial contract for PAYMENT_HOLD (holdFunds) is pending Group 3 (Wallet & Financial) implementation',
-      ),
-    );
+  lockWalletsForUpdate(
+    walletIds: readonly bigint[],
+    tx: PrismaTransactionClient,
+  ): Promise<void> {
+    return this.ledgerService.lockWalletsForUpdate(walletIds, tx);
   }
 
-  settleHold(
-    _input: SettlePaymentHoldInput,
-    _tx: PrismaTransactionClient,
+  async holdFunds(
+    input: HoldPaymentFundsInput,
+    tx: PrismaTransactionClient,
   ): Promise<FinancialPostingResult> {
-    return Promise.reject(
-      new NotImplementedException(
-        'Wallet/Financial contract for PAYMENT_SETTLEMENT / FEE_INCOME / AGENT_COMMISSION (settleHold) is pending Group 3 (Wallet & Financial) implementation',
-      ),
+    const result = await this.ledgerService.holdFundsForPayment(
+      {
+        paymentId: input.paymentId,
+        payerWalletId: input.payerWalletId,
+        totalAmount: input.totalAmount,
+        referenceNumber: `HOLD-${input.paymentReference}`,
+        correlationId: input.paymentReference,
+      },
+      tx,
     );
+    return { journalReference: result.journal.referenceNumber };
   }
 
-  releaseHold(
-    _input: ReleasePaymentHoldInput,
-    _tx: PrismaTransactionClient,
+  async settleHold(
+    input: SettlePaymentHoldInput,
+    tx: PrismaTransactionClient,
   ): Promise<FinancialPostingResult> {
-    return Promise.reject(
-      new NotImplementedException(
-        'Wallet/Financial contract for PAYMENT_HOLD_RELEASE (releaseHold) is pending Group 3 (Wallet & Financial) implementation',
-      ),
+    const result = await this.ledgerService.settlePaymentHold(
+      {
+        paymentId: input.paymentId,
+        payerWalletId: input.payerWalletId,
+        billAmount: input.billAmount,
+        serviceFee: input.serviceFee,
+        agentWalletId: input.agentWalletId,
+        agentCommission: input.agentCommission,
+        referenceNumber: `SETTLE-${input.paymentReference}`,
+        commissionReferenceNumber: `COMM-${input.paymentReference}`,
+        correlationId: input.paymentReference,
+      },
+      tx,
     );
+    return { journalReference: result.settlementJournal.referenceNumber };
   }
 
-  postCompletedPaymentRefund(
-    _input: PostCompletedPaymentRefundInput,
-    _tx: PrismaTransactionClient,
+  async releaseHold(
+    input: ReleasePaymentHoldInput,
+    tx: PrismaTransactionClient,
   ): Promise<FinancialPostingResult> {
-    return Promise.reject(
-      new NotImplementedException(
-        'Wallet/Financial contract for DISPUTE_REFUND (postCompletedPaymentRefund) is pending Group 3 (Wallet & Financial) implementation',
-      ),
+    const result = await this.ledgerService.releasePaymentHold(
+      {
+        paymentId: input.paymentId,
+        payerWalletId: input.payerWalletId,
+        totalAmount: input.totalAmount,
+        referenceNumber: `RELEASE-${input.paymentReference}`,
+        reason: input.reason,
+        correlationId: input.paymentReference,
+      },
+      tx,
     );
+    return { journalReference: result.journal.referenceNumber };
+  }
+
+  async postCompletedPaymentRefund(
+    input: PostCompletedPaymentRefundInput,
+    tx: PrismaTransactionClient,
+  ): Promise<FinancialPostingResult> {
+    const result = await this.ledgerService.postCompletedPaymentRefund(
+      {
+        refundTransactionId: input.refundTransactionId,
+        recipientWalletId: input.payerWalletId,
+        refundAmount: input.refundAmount,
+        referenceNumber: `REFUND-PAY-${input.paymentId.toString()}`,
+        reason: input.reason,
+        correlationId: input.paymentReference,
+      },
+      tx,
+    );
+    return { journalReference: result.journal.referenceNumber };
   }
 }

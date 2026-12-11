@@ -455,6 +455,7 @@ export class PaymentsService {
     paymentId: bigint,
     billAmount: DecimalAmountString,
     now: Date,
+    tx?: PrismaTransactionClient,
   ): Promise<void> {
     this.assertAccountEligibleForPayment(payerUser, now);
 
@@ -475,9 +476,10 @@ export class PaymentsService {
 
     if (!fraudServiceAvailable) {
       // Fallback to Shimaa's live LimitsService + payment-table rolling 24h & velocity
-      // checks without directly mutating Identity-owned `users`.
+      // checks inside the caller's wallet-locked transaction without mutating `users`.
+      const db = tx ?? this.prisma;
       const window24hStart = new Date(now.getTime() - ROLLING_24H_WINDOW_MS);
-      const recentPayments = await this.prisma.payment.findMany({
+      const recentPayments = await db.payment.findMany({
         where: {
           payerWalletId,
           id: { not: paymentId },
@@ -499,18 +501,27 @@ export class PaymentsService {
           ? sumMoneyAmounts(...recentPayments.map((p) => p.billAmount))
           : '0.00';
 
-      await this.limitsService.assertPaymentWithinLimits({
-        verificationTier: payerUser.verificationTier,
-        amount: billAmount,
-        rolling24hTotal,
-      });
+      await this.limitsService.assertPaymentWithinLimits(
+        {
+          verificationTier: payerUser.verificationTier,
+          amount: billAmount,
+          rolling24hTotal,
+        },
+        tx,
+      );
 
       const window60sStart = new Date(now.getTime() - VELOCITY_WINDOW_MS);
-      const attemptsInWindow = await this.prisma.payment.count({
+      // Count payments in the 60s window that were already evaluated (non-INITIATED)
+      // or earlier-ID attempts so 5 concurrent requests pass while the 6th is blocked.
+      const attemptsInWindow = await db.payment.count({
         where: {
           payerWalletId,
           id: { not: paymentId },
           createdAt: { gte: window60sStart },
+          OR: [
+            { status: { not: PaymentStatus.INITIATED } },
+            { id: { lt: paymentId } },
+          ],
         },
       });
 
@@ -581,126 +592,172 @@ export class PaymentsService {
     const agentCommission = toMoneyString(initialPayment.agentCommission);
     const totalAmount = toMoneyString(initialPayment.totalAmount);
 
-    // Phase 1: Fraud, account status, and limit validation (FR-18, FR-19)
+    // Phases 1 & 2 (DEF-04): Atomically lock payer wallet (FOR UPDATE), evaluate
+    // fraud/limits/velocity, verify balance, reserve funds, and transition
+    // INITIATED -> FUNDS_HELD (or INITIATED -> REJECTED) so concurrent requests
+    // can never bypass limits, double-spend, or leave an orphaned INITIATED row.
+    let rejectionError: unknown = null;
     try {
-      await this.evaluateFraudAndLimits(
-        payerUser,
-        initialPayment.payerWalletId,
-        paymentId,
-        billAmount,
-        now,
-      );
-    } catch (error) {
-      const reason =
-        error instanceof Error ? error.message : 'Payment eligibility rejected';
       await this.prisma.runInTransaction(async (tx) => {
+        await this.financialGateway.lockWalletsForUpdate?.(
+          [initialPayment.payerWalletId],
+          tx,
+        );
+
+        try {
+          await this.evaluateFraudAndLimits(
+            payerUser,
+            initialPayment.payerWalletId,
+            paymentId,
+            billAmount,
+            now,
+            tx,
+          );
+        } catch (error) {
+          rejectionError = error;
+          const reason =
+            error instanceof Error
+              ? error.message
+              : 'Payment eligibility rejected';
+          await this.transitionPaymentInTx(tx, {
+            paymentId,
+            expectedFrom: PaymentStatus.INITIATED,
+            toStatus: PaymentStatus.REJECTED,
+            actorType: ActorType.SYSTEM,
+            actorId: actorUserId,
+            reason,
+          });
+          await recordPaymentAudit(
+            this.auditService,
+            {
+              actorUserId,
+              actorType,
+              action: 'PAYMENT_REJECTED',
+              entityType: 'Payment',
+              entityId: paymentId,
+              beforeState: { status: PaymentStatus.INITIATED },
+              afterState: { status: PaymentStatus.REJECTED },
+              rationale: reason,
+              ipAddress: ipAddress ?? null,
+            },
+            tx,
+          );
+          return;
+        }
+
+        const balance = await this.financialGateway.computeWalletBalance(
+          initialPayment.payerWalletId,
+          tx,
+        );
+
+        if (new Prisma.Decimal(balance.availableBalance).lt(totalAmount)) {
+          const reason = 'Insufficient available wallet balance';
+          rejectionError = new DomainException(
+            DomainErrorCode.INSUFFICIENT_FUNDS,
+            'Insufficient available wallet balance for bill amount plus service fee',
+            HttpStatus.UNPROCESSABLE_ENTITY,
+          );
+          await this.transitionPaymentInTx(tx, {
+            paymentId,
+            expectedFrom: PaymentStatus.INITIATED,
+            toStatus: PaymentStatus.REJECTED,
+            actorType: ActorType.SYSTEM,
+            actorId: actorUserId,
+            reason,
+          });
+          await recordPaymentAudit(
+            this.auditService,
+            {
+              actorUserId,
+              actorType,
+              action: 'PAYMENT_REJECTED_INSUFFICIENT_FUNDS',
+              entityType: 'Payment',
+              entityId: paymentId,
+              beforeState: { status: PaymentStatus.INITIATED },
+              afterState: { status: PaymentStatus.REJECTED },
+              rationale: reason,
+              ipAddress: ipAddress ?? null,
+            },
+            tx,
+          );
+          return;
+        }
+
+        await this.financialGateway.holdFunds(
+          {
+            paymentId,
+            paymentReference: initialPayment.paymentReference,
+            idempotencyKey: initialPayment.idempotencyKey,
+            payerWalletId: initialPayment.payerWalletId,
+            totalAmount,
+          },
+          tx,
+        );
+
         await this.transitionPaymentInTx(tx, {
           paymentId,
           expectedFrom: PaymentStatus.INITIATED,
-          toStatus: PaymentStatus.REJECTED,
+          toStatus: PaymentStatus.FUNDS_HELD,
           actorType: ActorType.SYSTEM,
           actorId: actorUserId,
-          reason,
+          reason: `Reserved ${totalAmount} EGP in wallet held balance`,
         });
+
         await recordPaymentAudit(
           this.auditService,
           {
             actorUserId,
             actorType,
-            action: 'PAYMENT_REJECTED',
+            action: 'PAYMENT_FUNDS_HELD',
             entityType: 'Payment',
             entityId: paymentId,
             beforeState: { status: PaymentStatus.INITIATED },
-            afterState: { status: PaymentStatus.REJECTED },
-            rationale: reason,
+            afterState: { status: PaymentStatus.FUNDS_HELD, totalAmount },
+            rationale: 'Two-phase wallet funds reservation succeeded',
             ipAddress: ipAddress ?? null,
           },
           tx,
         );
       });
+    } catch (error) {
+      // Defense-in-depth: if LedgerService.holdFunds rejects with INSUFFICIENT_FUNDS
+      // after rolling back the hold transaction, mark the payment REJECTED so it
+      // never remains orphaned in INITIATED.
+      if (
+        error instanceof DomainException &&
+        error.code === DomainErrorCode.INSUFFICIENT_FUNDS
+      ) {
+        await this.prisma.runInTransaction(async (tx) => {
+          await this.transitionPaymentInTx(tx, {
+            paymentId,
+            expectedFrom: PaymentStatus.INITIATED,
+            toStatus: PaymentStatus.REJECTED,
+            actorType: ActorType.SYSTEM,
+            actorId: actorUserId,
+            reason: error.message,
+          });
+          await recordPaymentAudit(
+            this.auditService,
+            {
+              actorUserId,
+              actorType,
+              action: 'PAYMENT_REJECTED_INSUFFICIENT_FUNDS',
+              entityType: 'Payment',
+              entityId: paymentId,
+              beforeState: { status: PaymentStatus.INITIATED },
+              afterState: { status: PaymentStatus.REJECTED },
+              rationale: error.message,
+              ipAddress: ipAddress ?? null,
+            },
+            tx,
+          );
+        });
+      }
       throw error;
     }
 
-    // Phase 2: Two-Phase Funds Reservation (FR-12, BR-PAY-04)
-    let insufficientFunds = false;
-    await this.prisma.runInTransaction(async (tx) => {
-      const balance = await this.financialGateway.computeWalletBalance(
-        initialPayment.payerWalletId,
-        tx,
-      );
-
-      if (new Prisma.Decimal(balance.availableBalance).lt(totalAmount)) {
-        insufficientFunds = true;
-        const reason = 'Insufficient available wallet balance';
-        await this.transitionPaymentInTx(tx, {
-          paymentId,
-          expectedFrom: PaymentStatus.INITIATED,
-          toStatus: PaymentStatus.REJECTED,
-          actorType: ActorType.SYSTEM,
-          actorId: actorUserId,
-          reason,
-        });
-        await recordPaymentAudit(
-          this.auditService,
-          {
-            actorUserId,
-            actorType,
-            action: 'PAYMENT_REJECTED_INSUFFICIENT_FUNDS',
-            entityType: 'Payment',
-            entityId: paymentId,
-            beforeState: { status: PaymentStatus.INITIATED },
-            afterState: { status: PaymentStatus.REJECTED },
-            rationale: reason,
-            ipAddress: ipAddress ?? null,
-          },
-          tx,
-        );
-        return;
-      }
-
-      await this.financialGateway.holdFunds(
-        {
-          paymentId,
-          paymentReference: initialPayment.paymentReference,
-          idempotencyKey: initialPayment.idempotencyKey,
-          payerWalletId: initialPayment.payerWalletId,
-          totalAmount,
-        },
-        tx,
-      );
-
-      await this.transitionPaymentInTx(tx, {
-        paymentId,
-        expectedFrom: PaymentStatus.INITIATED,
-        toStatus: PaymentStatus.FUNDS_HELD,
-        actorType: ActorType.SYSTEM,
-        actorId: actorUserId,
-        reason: `Reserved ${totalAmount} EGP in wallet held balance`,
-      });
-
-      await recordPaymentAudit(
-        this.auditService,
-        {
-          actorUserId,
-          actorType,
-          action: 'PAYMENT_FUNDS_HELD',
-          entityType: 'Payment',
-          entityId: paymentId,
-          beforeState: { status: PaymentStatus.INITIATED },
-          afterState: { status: PaymentStatus.FUNDS_HELD, totalAmount },
-          rationale: 'Two-phase wallet funds reservation succeeded',
-          ipAddress: ipAddress ?? null,
-        },
-        tx,
-      );
-    });
-
-    if (insufficientFunds) {
-      throw new DomainException(
-        DomainErrorCode.INSUFFICIENT_FUNDS,
-        'Insufficient available wallet balance for bill amount plus service fee',
-        HttpStatus.UNPROCESSABLE_ENTITY,
-      );
+    if (rejectionError !== null) {
+      throw rejectionError;
     }
 
     // Phase 3a: Persist SENT_TO_BILLER before external network I/O
@@ -1214,52 +1271,64 @@ export class PaymentsService {
       );
     }
 
-    // 4. Validate BillInquiry Context if referenced (FR-08, APR-07, BR-BIL-03)
+    // 4. Validate BillInquiry Context if referenced (FR-08, APR-07, BR-BIL-03, DEF-03)
     if (billInquiryId !== null) {
-      const inquiry = await this.billerGateway.getBillInquiryById(billInquiryId);
-      if (!inquiry) {
-        throw new DomainException(
-          DomainErrorCode.RESOURCE_NOT_FOUND,
-          `Bill inquiry ${billInquiryId.toString()} was not found`,
-          HttpStatus.NOT_FOUND,
+      let inquiry;
+      if (this.billerGateway.validateInquiryForPayment) {
+        inquiry = await this.billerGateway.validateInquiryForPayment(
+          billInquiryId,
+          actor.userId,
+          biller.id,
+          undefined,
+          [actor.userId, payerUser.id],
         );
+      } else {
+        inquiry = await this.billerGateway.getBillInquiryById(billInquiryId);
+        if (!inquiry) {
+          throw new DomainException(
+            DomainErrorCode.RESOURCE_NOT_FOUND,
+            `Bill inquiry ${billInquiryId.toString()} was not found`,
+            HttpStatus.NOT_FOUND,
+          );
+        }
+        if (inquiry.billerId !== biller.id) {
+          throw new DomainException(
+            DomainErrorCode.VALIDATION_ERROR,
+            'billInquiryId does not belong to the specified billerId',
+            HttpStatus.BAD_REQUEST,
+          );
+        }
+        if (
+          inquiry.requestedByUserId !== actor.userId &&
+          inquiry.requestedByUserId !== payerUser.id
+        ) {
+          throw new DomainException(
+            DomainErrorCode.FORBIDDEN,
+            'You do not have permission to use another user bill inquiry',
+            HttpStatus.FORBIDDEN,
+          );
+        }
+        if (inquiry.status !== BillInquiryStatus.ACTIVE) {
+          throw new DomainException(
+            DomainErrorCode.CONFLICT,
+            `Bill inquiry ${inquiry.inquiryReference} is not active (status: ${inquiry.status})`,
+            HttpStatus.CONFLICT,
+          );
+        }
+        if (inquiry.expiresAt.getTime() <= now.getTime()) {
+          throw new DomainException(
+            DomainErrorCode.CONFLICT,
+            `Bill inquiry ${inquiry.inquiryReference} has expired`,
+            HttpStatus.CONFLICT,
+          );
+        }
       }
-      if (inquiry.billerId !== biller.id) {
-        throw new DomainException(
-          DomainErrorCode.VALIDATION_ERROR,
-          'billInquiryId does not belong to the specified billerId',
-          HttpStatus.BAD_REQUEST,
-        );
-      }
+
       if (inquiry.billReference !== billReference) {
         throw new DomainException(
           DomainErrorCode.VALIDATION_ERROR,
           'billReference does not match the referenced bill inquiry',
           HttpStatus.BAD_REQUEST,
-        );
-      }
-      if (
-        inquiry.requestedByUserId !== actor.userId &&
-        inquiry.requestedByUserId !== payerUser.id
-      ) {
-        throw new DomainException(
-          DomainErrorCode.FORBIDDEN,
-          'You do not have permission to use another user bill inquiry',
-          HttpStatus.FORBIDDEN,
-        );
-      }
-      if (inquiry.status !== BillInquiryStatus.ACTIVE) {
-        throw new DomainException(
-          DomainErrorCode.CONFLICT,
-          `Bill inquiry ${inquiry.inquiryReference} is not active (status: ${inquiry.status})`,
-          HttpStatus.CONFLICT,
-        );
-      }
-      if (inquiry.expiresAt.getTime() <= now.getTime()) {
-        throw new DomainException(
-          DomainErrorCode.CONFLICT,
-          `Bill inquiry ${inquiry.inquiryReference} has expired`,
-          HttpStatus.CONFLICT,
         );
       }
 
@@ -1304,6 +1373,10 @@ export class PaymentsService {
 
     try {
       createdPaymentId = await this.prisma.runInTransaction(async (tx) => {
+        if (billInquiryId !== null) {
+          await this.billerGateway.markInquiryConsumed?.(billInquiryId, tx);
+        }
+
         const payment = await tx.payment.create({
           data: {
             billInquiryId,

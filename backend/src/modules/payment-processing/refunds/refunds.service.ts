@@ -150,9 +150,16 @@ export class RefundsService {
 
     const actorType = mapRoleToActorType(approver.role);
 
-    // Step 1: Atomically validate payment eligibility, prevent duplicate refunds,
-    // and create RefundTransaction in INITIATED status (bill amount only per BR-REF-01).
+    // Step 1 (DEF-05, DEF-06): Lock Payment row (FOR UPDATE), validate eligibility,
+    // prevent concurrent duplicate refunds, and create (or re-initiate a prior FAILED)
+    // RefundTransaction in INITIATED status (bill amount only per BR-REF-01).
     const initiatedContext = await this.prisma.runInTransaction(async (tx) => {
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw(
+          Prisma.sql`SELECT "id" FROM "payments" WHERE "id" = ${paymentId} FOR UPDATE`,
+        );
+      }
+
       const payment = await this.paymentsService.findPaymentForInternalWorkflow(
         paymentId,
         tx,
@@ -191,6 +198,7 @@ export class RefundsService {
         );
       }
 
+      let failedRefundToRetryId: bigint | null = null;
       if (disputeTicketId !== null) {
         const ticket = await tx.disputeTicket.findUnique({
           where: { id: disputeTicketId },
@@ -198,7 +206,7 @@ export class RefundsService {
             id: true,
             paymentId: true,
             status: true,
-            refundTransaction: { select: { id: true } },
+            refundTransaction: { select: { id: true, status: true } },
           },
         });
 
@@ -227,24 +235,38 @@ export class RefundsService {
         }
 
         if (ticket.refundTransaction !== null) {
-          throw new DomainException(
-            DomainErrorCode.CONFLICT,
-            'A refund transaction already exists for this dispute ticket',
-            HttpStatus.CONFLICT,
-          );
+          if (ticket.refundTransaction.status === RefundStatus.FAILED) {
+            failedRefundToRetryId = ticket.refundTransaction.id;
+          } else {
+            throw new DomainException(
+              DomainErrorCode.CONFLICT,
+              'A refund transaction already exists for this dispute ticket',
+              HttpStatus.CONFLICT,
+            );
+          }
         }
       }
 
-      const refund = await tx.refundTransaction.create({
-        data: {
-          paymentId: payment.id,
-          disputeTicketId,
-          refundAmount: new Prisma.Decimal(payment.billAmount),
-          status: RefundStatus.INITIATED,
-          reason,
-          billerCancellationStatus: BillerCancellationStatus.NOT_SENT,
-        },
-      });
+      const refund =
+        failedRefundToRetryId !== null
+          ? await tx.refundTransaction.update({
+              where: { id: failedRefundToRetryId },
+              data: {
+                status: RefundStatus.INITIATED,
+                reason,
+                billerCancellationStatus: BillerCancellationStatus.NOT_SENT,
+              },
+            })
+          : await tx.refundTransaction.create({
+              data: {
+                paymentId: payment.id,
+                disputeTicketId,
+                refundAmount: new Prisma.Decimal(payment.billAmount),
+                status: RefundStatus.INITIATED,
+                reason,
+                billerCancellationStatus: BillerCancellationStatus.NOT_SENT,
+              },
+            });
 
       return { refund, payment };
     });

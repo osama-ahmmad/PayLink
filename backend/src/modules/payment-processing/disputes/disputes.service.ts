@@ -2,13 +2,13 @@ import {
   ConflictException,
   HttpStatus,
   Injectable,
-  NotImplementedException,
 } from '@nestjs/common';
 import {
   ActorType,
   DisputeStatus,
   NotificationChannel,
   PaymentStatus,
+  RefundStatus,
   UserRole,
 } from '../../../common/enums/domain.enums.js';
 import {
@@ -320,6 +320,9 @@ export class DisputesService {
     const approvedTicket = await this.prisma.runInTransaction(async (tx) => {
       const existing = await tx.disputeTicket.findUnique({
         where: { id: ticketId },
+        include: {
+          refundTransaction: { select: { id: true, status: true } },
+        },
       });
 
       if (!existing) {
@@ -338,13 +341,26 @@ export class DisputesService {
         );
       }
 
-      if (existing.status !== DisputeStatus.PENDING_SUPPORT_REVIEW) {
+      // DEF-06: Allow safe retry when the dispute was already APPROVED but its
+      // linked RefundTransaction previously FAILED (without double-approving).
+      const isRetryOfFailedRefund =
+        existing.status === DisputeStatus.APPROVED &&
+        existing.refundTransaction?.status === RefundStatus.FAILED;
+
+      if (
+        existing.status !== DisputeStatus.PENDING_SUPPORT_REVIEW &&
+        !isRetryOfFailedRefund
+      ) {
         throw new ConflictException({
           statusCode: HttpStatus.CONFLICT,
           code: DomainErrorCode.INVALID_STATE_TRANSITION,
           error: 'Conflict',
           message: `Dispute ticket has already been resolved (status: ${existing.status})`,
         });
+      }
+
+      if (isRetryOfFailedRefund) {
+        return existing;
       }
 
       const resolvedAt = new Date();
@@ -392,31 +408,17 @@ export class DisputesService {
       return tx.disputeTicket.findUniqueOrThrow({ where: { id: ticketId } });
     });
 
-    try {
-      const refund = await this.refundsService.executeCompletedPaymentRefund(
-        reviewer,
-        {
-          paymentId: approvedTicket.paymentId.toString(),
-          disputeTicketId: approvedTicket.id.toString(),
-          reason: notes,
-        },
-        ipAddress,
-      );
+    const refund = await this.refundsService.executeCompletedPaymentRefund(
+      reviewer,
+      {
+        paymentId: approvedTicket.paymentId.toString(),
+        disputeTicketId: approvedTicket.id.toString(),
+        reason: notes,
+      },
+      ipAddress,
+    );
 
-      return mapDisputeToDto(approvedTicket, refund);
-    } catch (error) {
-      if (error instanceof NotImplementedException) {
-        await this.prisma.disputeTicket.update({
-          where: { id: ticketId },
-          data: {
-            status: DisputeStatus.PENDING_SUPPORT_REVIEW,
-            reviewedByUserId: null,
-            resolvedAt: null,
-          },
-        });
-      }
-      throw error;
-    }
+    return mapDisputeToDto(approvedTicket, refund);
   }
 
   async rejectDispute(

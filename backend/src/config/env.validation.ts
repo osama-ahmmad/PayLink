@@ -6,6 +6,7 @@ export interface ValidatedEnv {
   DATABASE_URL: string;
   JWT_SECRET?: string;
   JWT_EXPIRES_IN_SECONDS?: number;
+  BILLER_CALLBACK_SECRET?: string;
 }
 
 const VALID_NODE_ENVS = new Set<NodeEnv>(['development', 'production', 'test']);
@@ -92,6 +93,19 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
       );
     }
     validated.JWT_EXPIRES_IN_SECONDS = parsedExpires;
+  }
+
+  const rawCallbackSecret = config.BILLER_CALLBACK_SECRET;
+  if (rawCallbackSecret !== undefined && rawCallbackSecret !== '') {
+    if (
+      typeof rawCallbackSecret !== 'string' ||
+      rawCallbackSecret.trim().length < 16
+    ) {
+      throw new Error(
+        'Invalid BILLER_CALLBACK_SECRET: must be at least 16 characters long.',
+      );
+    }
+    validated.BILLER_CALLBACK_SECRET = rawCallbackSecret.trim();
   }
 
   return validated;
