@@ -732,6 +732,42 @@ describe('PaymentsService', () => {
     expect(h.financialGatewayMock.holdFunds).not.toHaveBeenCalled();
   });
 
+  it('invokes live FraudService.evaluatePaymentEligibility inside wallet-locked tx before holding funds and marks payment REJECTED on VELOCITY_BLOCKED', async () => {
+    const h = createHarness();
+    h.fraudServiceMock.evaluatePaymentEligibility.mockRejectedValueOnce(
+      new DomainException(
+        DomainErrorCode.VELOCITY_BLOCKED,
+        'Velocity limit exceeded: more than 5 payment attempts within 60 seconds',
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      ),
+    );
+
+    await expect(
+      h.service.initiatePayment(
+        customerActor,
+        'idem-live-fraud-vel-01',
+        {
+          billerId: '1',
+          billReference: 'MTR-VEL-01',
+          billAmount: '100.00',
+        },
+        '127.0.0.1',
+      ),
+    ).rejects.toMatchObject({ code: DomainErrorCode.VELOCITY_BLOCKED });
+
+    expect(h.fraudServiceMock.evaluatePaymentEligibility).toHaveBeenCalledWith(
+      customerActor.userId,
+      '100.00',
+      expect.objectContaining({
+        payerWalletId: 100n,
+        currentPaymentId: 1n,
+        ipAddress: '127.0.0.1',
+      }),
+    );
+    expect(h.payments.get(1n)?.status).toBe(PaymentStatus.REJECTED);
+    expect(h.financialGatewayMock.holdFunds).not.toHaveBeenCalled();
+  });
+
   it('releases held funds automatically on explicit biller refusal (UC-04: SENT_TO_BILLER -> FAILED -> REFUNDED) and retains FAILED if releaseHold fails', async () => {
     const h = createHarness();
     vi.mocked(h.billerGatewayMock.executePayment).mockResolvedValueOnce({
