@@ -16,6 +16,9 @@ import {
 import {
   defaultBillerHttpTransport,
   isExplicitMockMode,
+  isTransientHttpStatus,
+  normalizeTransientAdapterError,
+  parseJsonResponseObject,
   resolveConfiguredBaseUrl,
   resolveEnvApiKey,
   resolveTimeoutMs,
@@ -100,7 +103,7 @@ export class ElectroCoAdapter implements BillerAdapter {
       );
     }
 
-    const body = await this.parseJsonObject(response);
+    const body = await parseJsonResponseObject(response, PROVIDER_NAME);
     return validateInquiryResult(
       {
         billReference: body.billReference ?? accountReference,
@@ -151,13 +154,7 @@ export class ElectroCoAdapter implements BillerAdapter {
         PROVIDER_NAME,
       );
 
-      if (
-        response.status === 408 ||
-        response.status === 429 ||
-        response.status === 502 ||
-        response.status === 503 ||
-        response.status === 504
-      ) {
+      if (isTransientHttpStatus(response.status)) {
         return {
           outcome: 'TIMEOUT',
           reason: `${PROVIDER_NAME} transient upstream error (HTTP ${response.status})`,
@@ -171,14 +168,7 @@ export class ElectroCoAdapter implements BillerAdapter {
         };
       }
 
-      if (!response.ok) {
-        return {
-          outcome: 'REJECTED',
-          reason: `${PROVIDER_NAME} upstream error (HTTP ${response.status})`,
-        };
-      }
-
-      const body = await this.parseJsonObject(response);
+      const body = await parseJsonResponseObject(response, PROVIDER_NAME);
       const rawStatus =
         typeof body.status === 'string' ? body.status.toUpperCase() : 'PAID';
       const outcome = rawStatus === 'PAID' || rawStatus === 'CONFIRMED_PAID'
@@ -194,14 +184,9 @@ export class ElectroCoAdapter implements BillerAdapter {
         PROVIDER_NAME,
       );
     } catch (error) {
-      if (
-        error instanceof BillerIntegrationException &&
-        error.code === BillerIntegrationErrorCode.BILLER_TIMEOUT
-      ) {
-        return {
-          outcome: 'TIMEOUT',
-          reason: error.message,
-        };
+      const normalized = normalizeTransientAdapterError(error);
+      if (normalized) {
+        return normalized;
       }
       throw error;
     }
@@ -245,7 +230,7 @@ export class ElectroCoAdapter implements BillerAdapter {
         };
       }
 
-      const body = await this.parseJsonObject(response);
+      const body = await parseJsonResponseObject(response, PROVIDER_NAME);
       const rawStatus =
         typeof body.status === 'string' ? body.status.toUpperCase() : '';
       const outcome =
@@ -262,11 +247,9 @@ export class ElectroCoAdapter implements BillerAdapter {
         PROVIDER_NAME,
       );
     } catch (error) {
-      if (
-        error instanceof BillerIntegrationException &&
-        error.code === BillerIntegrationErrorCode.BILLER_TIMEOUT
-      ) {
-        return { outcome: 'TIMEOUT', reason: error.message };
+      const normalized = normalizeTransientAdapterError(error);
+      if (normalized) {
+        return normalized;
       }
       throw error;
     }
@@ -326,24 +309,5 @@ export class ElectroCoAdapter implements BillerAdapter {
       headers['X-API-Key'] = apiKey;
     }
     return headers;
-  }
-
-  private async parseJsonObject(
-    response: { text: () => Promise<string> },
-  ): Promise<Record<string, unknown>> {
-    const text = await response.text();
-    try {
-      const parsed: unknown = JSON.parse(text);
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        throw new Error('Expected JSON object');
-      }
-      return parsed as Record<string, unknown>;
-    } catch {
-      throw new BillerIntegrationException(
-        BillerIntegrationErrorCode.BILLER_INVALID_RESPONSE,
-        `${PROVIDER_NAME} returned malformed JSON`,
-        HttpStatus.BAD_GATEWAY,
-      );
-    }
   }
 }

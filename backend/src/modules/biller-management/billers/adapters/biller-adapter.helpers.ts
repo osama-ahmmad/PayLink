@@ -77,6 +77,50 @@ export function resolveEnvApiKey(envVarName: string): string | null {
   return null;
 }
 
+export function isTransientHttpStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+export function normalizeTransientAdapterError(
+  error: unknown,
+): BillerPaymentResponse | null {
+  if (
+    error instanceof BillerIntegrationException &&
+    (error.code === BillerIntegrationErrorCode.BILLER_TIMEOUT ||
+      error.code === BillerIntegrationErrorCode.BILLER_UNAVAILABLE)
+  ) {
+    return {
+      outcome: 'TIMEOUT',
+      reason: error.message,
+    };
+  }
+  return null;
+}
+
+export async function parseJsonResponseObject(
+  response: Pick<BillerHttpResponse, 'text'>,
+  providerLabel: string,
+): Promise<Record<string, unknown>> {
+  const text = await response.text();
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      throw new Error('Expected JSON object');
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new BillerIntegrationException(
+      BillerIntegrationErrorCode.BILLER_INVALID_RESPONSE,
+      `${providerLabel} returned malformed JSON`,
+      HttpStatus.BAD_GATEWAY,
+    );
+  }
+}
+
 export function isAbortOrTimeoutError(error: unknown): boolean {
   if (!(error instanceof Error)) {
     return false;

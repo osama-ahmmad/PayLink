@@ -13,6 +13,7 @@
 | 2026-11-23 | Ahmed | Design | Gemini 3 Flash – paid | [ER_Diagram Prompt](#prompt-07) | Database entity-relationship diagram covering PostgreSQL tables, relational constraints, ledger entry types, and keys. | Accepted |
 | 2026-12-11 | Shimaa | Phase 2 Implementation (AuditModule) | Antigravity – Gemini (High) | [AuditModule TDD Implementation Prompt](#prompt-08) | Inspected repository, schema, migrations, and all 10 caller services; implemented `AuditModule` using strict Red → Green → Refactor TDD (`AuditService`, `AuditController`, `ListAuditLogsQueryDto`, `audit-sanitizer.util`), additive PostgreSQL `trg_audit_logs_immutable` migration, `IdentityAuditBridge` direct propagation, and real PostgreSQL 17 E2E tests. | Fixed |
 | 2026-12-12 | Ahmed | Phase 2 Implementation (ReconciliationModule) | Antigravity – Gemini | [ReconciliationModule TDD Implementation Prompt](#prompt-reconciliation) | Inspected schema/migrations, `ReconciliationModule` stubs, `PaymentsService`/`PaymentStateMachine`, `NetCoAdapter`, and Support RBAC; applied strict Red → Green → Refactor TDD for Hard Case #7 (PAID vs FAILED), extracted provider-boundary CSV parsers, pure matching/classification engine, safe storage port, event consumer/outbox contracts, Support/Admin REST API, and PostgreSQL 17 E2E tests (91.44% line coverage). | Fixed |
+| 2026-12-12 | Ahmed | Phase 2 Implementation (Biller Runtime & Mock Servers) | Antigravity – Gemini (Medium) | [Biller Runtime & Mock Servers TDD Prompt](#prompt-09) | Inspected `main` (verifying existing adapters, factory, DEF-02, DEF-03, and DEF-07), applied Red → Green → Refactor TDD for transient 5xx/network normalization, AquaCo SOAP/XML fields & fault codes, TopUpNet `PENDING`/callbackUrl, and biller env validation; built runnable deterministic ElectroCo/AquaCo/TopUpNet mock servers with Docker Compose healthchecks and real PostgreSQL 17 E2E tests. | Fixed |
 
 ---
 
@@ -824,4 +825,28 @@ Requirements:
   4. **Fixed (Cross-module E2E regression caught by `payment-processing.e2e-spec.ts`):** Running all 8 E2E suites revealed `payment-processing.e2e-spec.ts` overrides `BillerAdapterFactory` without a `NETCO` adapter, causing `NetCoSettlementParser`'s constructor to throw during `AppModule` bootstrap. Wrapped `billerAdapterFactory.resolveAdapter` lookup in `NetCoSettlementParser` with a safe fallback to `new NetCoAdapter()`.
   5. **Fixed (ESLint `no-unexpected-multiline` in E2E RBAC loop):** Corrected multiline indexed method invocation on `request(server)[route.method](route.path)` in `backend/test/reconciliation.e2e-spec.ts`.
 - **Final Result:** `db:validate`, `db:migrate:deploy`, `typecheck`, `lint`, `build`, 42/42 unit test files (244 tests, 91.44% line coverage on `ReconciliationModule`), and 8/8 real PostgreSQL 17 E2E suites (64 tests) all passed with separate RED/GREEN/REFACTOR/integration commits.
+
+### Prompt 09 — Biller Runtime & Mock Servers TDD Implementation
+<a id="prompt-09"></a>
+<details>
+<summary>Show Prompt 09 — Biller Runtime & Mock Servers TDD Implementation</summary>
+
+Implement PayLink's Biller Runtime and External Integration work for Ahmed strictly according to the Student Project Brief, `AHMED_BILLER_INTEGRATION_GUIDE.md`, `PROJECT_STATUS_AND_ENHANCEMENTS.md`, `CORE_MODULE_DEPENDENCY_AUDIT.md`, and existing module contracts.
+Requirements:
+- Inspect existing `ElectroCoAdapter`, `AquaCoAdapter`, `TopUpNetAdapter`, `NetCoAdapter`, `BillerAdapterFactory`, `DefaultPaymentBillerGateway`, `BillInquiriesService`, `docker-compose.yml`, and env validation before editing; reuse existing code and do not recreate adapters.
+- Apply strict Red → Green → Refactor TDD with separate Git commits for transient 5xx/network error normalization, AquaCo SOAP/XML provider fields & fault error codes, TopUpNet async acceptance/callback handling, and biller environment URL validation.
+- Build runnable deterministic mock servers for ElectroCo (REST/JSON), AquaCo (SOAP/XML), and TopUpNet (REST/JSON async + signed HMAC callbacks, duplicate callback, callback delivery retry) with per-component Dockerfiles and `docker-compose.yml` healthchecks, keeping failure toggles disabled in production mode.
+- Add real mock-server and cross-module PostgreSQL E2E tests without mocking gateways. Keep ElectroCo v2 as a separate stage without inventing signing rules or field names.
+
+</details>
+
+### Record 05 — Biller Runtime Integration, E2E DTO Alignment, Velocity Rule & Mock Server Decisions
+- **Related Entry:** Prompt Log Entry 09.
+- **Initial Prompt:** Prompt 09 — Biller Runtime & Mock Servers TDD Implementation.
+- **Actual Decisions & Fixes Made During Implementation:**
+  1. **Accepted (Reuse of PR #43 wiring):** Pre-implementation inspection confirmed `DefaultPaymentBillerGateway` (DEF-02), `BillInquiriesService` consumption/ownership/zero-amount (DEF-03), and `DefaultPaymentCallbackSignatureVerifier` (DEF-07) were already merged on `main`; avoided duplicating or modifying `PaymentsModule` contracts.
+  2. **Rejected (Inventing ElectroCo API v2 contract):** Deferred ElectroCo v2 field renames, piaster conversion, and signing format because `OQ-03` / `DEC-16` remains open and no v2 signing spec exists in the Brief or repository.
+  3. **Fixed (E2E test DTOs & real velocity protection):** Initial `biller-mock-servers.e2e-spec.ts` draft used non-whitelisted DTO fields (`cardExpiry`, `displayOrder`, `reason` instead of `rationale`) and ran 7 payments under one customer account, tripping PayLink's real 5-payments-per-60s velocity rule (`FR-19`). Fixed DTO payloads to match existing contracts (`CreateBillInquiryDto.billReference`, `UpdateBillerStatusDto.rationale`, `percentageRate: '1.50'`) and used a second customer account for the async TopUpNet + Hard Case #8 flows.
+  4. **Fixed (TypeScript `rootDir` isolation for `mock-billers/`):** Used runtime `pathToFileURL` dynamic imports in `biller-mock-servers.e2e-spec.ts` instead of static relative imports outside `backend/` so `backend/tsconfig.json` (`rootDir: "."`) compiles cleanly with zero errors.
+- **Final Result:** `db:validate`, `typecheck`, `lint`, `build`, 36/36 unit test files (211 tests), 8/8 real PostgreSQL 17 E2E suites (63 tests), and `docker compose config` all passed with separate RED/GREEN/REFACTOR commits.
 - **Final Verdict:** Fixed.
