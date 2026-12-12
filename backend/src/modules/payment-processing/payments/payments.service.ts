@@ -154,6 +154,40 @@ export interface InternalPaymentWorkflowContext {
   readonly status: PaymentStatus;
 }
 
+/**
+ * Read-only payment snapshot exposed to `ReconciliationModule` so reconciliation
+ * never queries `payments` privately across module boundaries (FR-26, UC-07).
+ */
+export interface ReconciliationPaymentSnapshot {
+  readonly id: bigint;
+  readonly billerId: bigint;
+  readonly paymentReference: string;
+  readonly billReference: string;
+  readonly externalTransactionReference: string | null;
+  readonly billAmount: DecimalAmountString;
+  readonly serviceFee: DecimalAmountString;
+  readonly totalAmount: DecimalAmountString;
+  readonly status: PaymentStatus;
+  readonly createdAt: Date;
+  readonly completedAt: Date | null;
+}
+
+export interface FindPaymentsForReconciliationInput {
+  readonly billerId: bigint;
+  readonly businessDate: Date;
+  readonly paymentReferences: readonly string[];
+  readonly externalTransactionReferences: readonly string[];
+}
+
+export interface ResolvePaymentFromReconciliationInput {
+  readonly paymentId: bigint;
+  readonly outcome: 'PAID' | 'REJECTED';
+  readonly externalTransactionReference?: string;
+  readonly reason: string;
+  readonly actor?: AuthenticatedUser;
+  readonly ipAddress?: string | null;
+}
+
 function mapRoleToActorType(role: UserRole): ActorType {
   switch (role) {
     case UserRole.ADMIN:
@@ -2383,5 +2417,180 @@ export class PaymentsService {
     }
 
     return mapPaymentToDto(refunded);
+  }
+
+  /**
+   * Read-only reconciliation lookup contract owned by Payment Processing
+   * (FR-26, UC-07). Strictly scoped to `billerId` so one biller's settlement
+   * file can never match or leak another biller's payments.
+   */
+  async findPaymentsForReconciliation(
+    input: FindPaymentsForReconciliationInput,
+  ): Promise<readonly ReconciliationPaymentSnapshot[]> {
+    const startOfDay = new Date(
+      Date.UTC(
+        input.businessDate.getUTCFullYear(),
+        input.businessDate.getUTCMonth(),
+        input.businessDate.getUTCDate(),
+      ),
+    );
+    const nextDay = new Date(startOfDay.getTime() + 24 * 60 * 60_000);
+
+    const uniquePaymentRefs = [
+      ...new Set(
+        input.paymentReferences
+          .map((ref) => ref.trim())
+          .filter((ref) => ref.length > 0),
+      ),
+    ];
+    const uniqueExternalRefs = [
+      ...new Set(
+        input.externalTransactionReferences
+          .map((ref) => ref.trim())
+          .filter((ref) => ref.length > 0),
+      ),
+    ];
+
+    const orClauses: Prisma.PaymentWhereInput[] = [
+      {
+        createdAt: { gte: startOfDay, lt: nextDay },
+        status: {
+          in: [
+            PaymentStatus.COMPLETED,
+            PaymentStatus.UNKNOWN,
+            PaymentStatus.SENT_TO_BILLER,
+          ],
+        },
+      },
+    ];
+
+    if (uniquePaymentRefs.length > 0) {
+      orClauses.push({ paymentReference: { in: uniquePaymentRefs } });
+    }
+    if (uniqueExternalRefs.length > 0) {
+      orClauses.push({
+        externalTransactionReference: { in: uniqueExternalRefs },
+      });
+    }
+
+    const rows = await this.prisma.payment.findMany({
+      where: {
+        billerId: input.billerId,
+        OR: orClauses,
+      },
+      select: {
+        id: true,
+        billerId: true,
+        paymentReference: true,
+        billReference: true,
+        externalTransactionReference: true,
+        billAmount: true,
+        serviceFee: true,
+        totalAmount: true,
+        status: true,
+        createdAt: true,
+        completedAt: true,
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+
+    return rows.map((row) => ({
+      id: row.id,
+      billerId: row.billerId,
+      paymentReference: row.paymentReference,
+      billReference: row.billReference,
+      externalTransactionReference: row.externalTransactionReference,
+      billAmount: toMoneyString(row.billAmount),
+      serviceFee: toMoneyString(row.serviceFee),
+      totalAmount: toMoneyString(row.totalAmount),
+      status: row.status,
+      createdAt: row.createdAt,
+      completedAt: row.completedAt,
+    }));
+  }
+
+  /**
+   * Authoritative public state-resolution contract for Reconciliation (FR-11,
+   * FR-26, UC-07). Enforces `PaymentStateMachine` and ledger invariants:
+   * - Allows `UNKNOWN -> COMPLETED` / `UNKNOWN -> FAILED -> REFUNDED` from
+   *   authoritative settlement evidence.
+   * - Allows `SENT_TO_BILLER -> COMPLETED` / `FAILED -> REFUNDED` strictly for
+   *   `BATCH_CSV` billers (NetCo morning batch result, UC-07 Alt 1a).
+   * - Rejects terminal (`COMPLETED`, `REFUNDED`, `REJECTED`), `FAILED`, and
+   *   non-eligible states with `409 INVALID_STATE_TRANSITION` so Hard Case #7
+   *   is never silently overwritten.
+   */
+  async resolvePaymentFromReconciliation(
+    input: ResolvePaymentFromReconciliationInput,
+  ): Promise<PaymentDetailDto> {
+    const payment = await this.loadPaymentDetailOrThrow(input.paymentId);
+    const biller = await this.billerGateway.getBillerById(payment.billerId);
+    if (!biller) {
+      throw new DomainException(
+        DomainErrorCode.RESOURCE_NOT_FOUND,
+        `Biller ${payment.billerId.toString()} was not found`,
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const fromStatus:
+      | typeof PaymentStatus.UNKNOWN
+      | typeof PaymentStatus.SENT_TO_BILLER =
+      payment.status === PaymentStatus.UNKNOWN
+        ? PaymentStatus.UNKNOWN
+        : payment.status === PaymentStatus.SENT_TO_BILLER &&
+            biller.protocol === BillerProtocol.BATCH_CSV
+          ? PaymentStatus.SENT_TO_BILLER
+          : (() => {
+              throw new ConflictException({
+                statusCode: HttpStatus.CONFLICT,
+                code: DomainErrorCode.INVALID_STATE_TRANSITION,
+                error: 'Conflict',
+                message: `Payment ${payment.paymentReference} in status ${payment.status} cannot be resolved by settlement reconciliation`,
+              });
+            })();
+
+    const payerWallet = await this.prisma.wallet.findUnique({
+      where: { id: payment.payerWalletId },
+      select: { userId: true },
+    });
+    if (!payerWallet) {
+      throw new DomainException(
+        DomainErrorCode.RESOURCE_NOT_FOUND,
+        'Payer wallet owner not found',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    const payerUser = await this.usersService.getProfileById(
+      payerWallet.userId,
+    );
+
+    const actorType = input.actor
+      ? mapRoleToActorType(input.actor.role)
+      : ActorType.SYSTEM;
+    const actorUserId = input.actor ? input.actor.userId : null;
+
+    const resolved = await this.applyBillerExecutionOutcome({
+      paymentId: payment.id,
+      fromStatus,
+      billerResponse: {
+        outcome: input.outcome,
+        ...(input.externalTransactionReference
+          ? { externalTransactionReference: input.externalTransactionReference }
+          : {}),
+        reason: input.reason,
+      },
+      biller,
+      payerUser,
+      billAmount: toMoneyString(payment.billAmount),
+      serviceFee: toMoneyString(payment.serviceFee),
+      agentCommission: toMoneyString(payment.agentCommission),
+      totalAmount: toMoneyString(payment.totalAmount),
+      actorType,
+      actorUserId,
+      ipAddress: input.ipAddress ?? null,
+    });
+
+    return resolved.payment;
   }
 }

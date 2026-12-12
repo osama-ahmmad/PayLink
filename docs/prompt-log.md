@@ -12,6 +12,7 @@
 | 2026-11-23 | Ahmed | Design | Gemini 3 Flash – paid | [Refund_Sequence_Diagram Prompt](#prompt-06) | Generated a Mermaid UML sequence diagram for refunding failed payments, illustrating auto-release on rejection, reconciliation triggers for `UNKNOWN` status, atomic ledger release, and conflict handling. | Accepted |
 | 2026-11-23 | Ahmed | Design | Gemini 3 Flash – paid | [ER_Diagram Prompt](#prompt-07) | Database entity-relationship diagram covering PostgreSQL tables, relational constraints, ledger entry types, and keys. | Accepted |
 | 2026-12-11 | Shimaa | Phase 2 Implementation (AuditModule) | Antigravity – Gemini (High) | [AuditModule TDD Implementation Prompt](#prompt-08) | Inspected repository, schema, migrations, and all 10 caller services; implemented `AuditModule` using strict Red → Green → Refactor TDD (`AuditService`, `AuditController`, `ListAuditLogsQueryDto`, `audit-sanitizer.util`), additive PostgreSQL `trg_audit_logs_immutable` migration, `IdentityAuditBridge` direct propagation, and real PostgreSQL 17 E2E tests. | Fixed |
+| 2026-12-12 | Ahmed | Phase 2 Implementation (ReconciliationModule) | Antigravity – Gemini | [ReconciliationModule TDD Implementation Prompt](#prompt-reconciliation) | Inspected schema/migrations, `ReconciliationModule` stubs, `PaymentsService`/`PaymentStateMachine`, `NetCoAdapter`, and Support RBAC; applied strict Red → Green → Refactor TDD for Hard Case #7 (PAID vs FAILED), extracted provider-boundary CSV parsers, pure matching/classification engine, safe storage port, event consumer/outbox contracts, Support/Admin REST API, and PostgreSQL 17 E2E tests (91.44% line coverage). | Fixed |
 | 2026-12-12 | Ahmed | Phase 2 Implementation (Biller Runtime & Mock Servers) | Antigravity – Gemini (Medium) | [Biller Runtime & Mock Servers TDD Prompt](#prompt-09) | Inspected `main` (verifying existing adapters, factory, DEF-02, DEF-03, and DEF-07), applied Red → Green → Refactor TDD for transient 5xx/network normalization, AquaCo SOAP/XML fields & fault codes, TopUpNet `PENDING`/callbackUrl, and biller env validation; built runnable deterministic ElectroCo/AquaCo/TopUpNet mock servers with Docker Compose healthchecks and real PostgreSQL 17 E2E tests. | Fixed |
 
 ---
@@ -801,6 +802,29 @@ Requirements:
 - **Final Verdict:** Fixed.
 
 ---
+
+### Prompt — ReconciliationModule TDD Implementation
+<a id="prompt-reconciliation"></a>
+<details>
+<summary>Show Prompt — ReconciliationModule TDD Implementation</summary>
+
+Implement PayLink's `ReconciliationModule` for Ahmed strictly according to the Student Project Brief, `AHMED_RECONCILIATION_GUIDE.md`, `PROJECT_STATUS_AND_ENHANCEMENTS.md`, `docs/requirements.md` (`FR-26`, `US-27`, `UC-07`, Hard Case #7), `docs/backend/MODULE_CONTRACTS.md`, and `backend/prisma/schema.prisma`.
+Requirements:
+- Inspect existing `settlement_files`, `reconciliation_reports`, `reconciliation_entries` models/migrations, `ReconciliationModule` stubs, `PaymentsService` / `PaymentStateMachine`, `BillersModule` contracts (`NetCoAdapter`), and Support RBAC before editing; reuse existing models with zero migration edits.
+- Do not hardcode undocumented vendor CSV formats or bypass `PaymentStateMachine`; keep provider parsing at the boundary, call `PaymentsService` public contracts for payment lookup and eligible `UNKNOWN` state resolution, and never automatically refund `UNKNOWN` merely because a settlement row has not arrived.
+- Apply genuine RED → GREEN → REFACTOR TDD with separate Git commits for Hard Case #7 (PAID vs FAILED mismatch), add parser/matcher/storage/event unit tests, duplicate-file protection, Support RBAC API, and real PostgreSQL 17 integration/E2E tests.
+
+</details>
+
+### Record 05 — ReconciliationModule TDD, Acyclic DI, TypeScript 6 Narrowing & Cross-Module E2E Fixes
+- **Related Entry:** ReconciliationModule TDD Implementation (`2026-12-12`, Ahmed).
+- **Actual Decisions & Fixes Made During Implementation:**
+  1. **Rejected (Schema modification or inventing proprietary biller CSV specs):** Verified existing `SettlementFile` (`fileChecksum @unique`), `ReconciliationReport`, `ReconciliationEntry`, and `OutboxEvent` models satisfy all requirements with zero migrations; reused `NetCoAdapter.parseBatchResultCsv` for `NETCO`/`BATCH_CSV` and isolated non-NetCo parsing behind `SettlementParserRegistry` while recording `OQ-01` vendor CSV format and Cairo-vs-UTC cutoff as explicit open decisions.
+  2. **Fixed (TypeScript 6 strict narrowing & `AuthenticatedUser` shape):** Initial GREEN draft referenced `actor.email` (not present on `AuthenticatedUser`, which exposes `userId`, `role`, `phoneNumber`) and passed un-narrowed `payment.status` to `applyBillerExecutionOutcome`. Fixed to dispatch Support alert notifications via `NotificationChannel.SMS` (`actor.phoneNumber`) and explicitly narrow `fromStatus` to `PaymentStatus.UNKNOWN | PaymentStatus.SENT_TO_BILLER`.
+  3. **Fixed (ESM circular import caught by `app.module.spec.ts`):** Placing `OutboxOnlyReconciliationEventPublisher` inside `events/reconciliation-event.consumer.ts` created a circular import with `reconciliation.service.ts`, causing NestJS DI resolution failure for `ReconciliationEventConsumer`. Extracted `events/outbox-reconciliation-event.publisher.ts` to keep the module dependency graph strictly acyclic.
+  4. **Fixed (Cross-module E2E regression caught by `payment-processing.e2e-spec.ts`):** Running all 8 E2E suites revealed `payment-processing.e2e-spec.ts` overrides `BillerAdapterFactory` without a `NETCO` adapter, causing `NetCoSettlementParser`'s constructor to throw during `AppModule` bootstrap. Wrapped `billerAdapterFactory.resolveAdapter` lookup in `NetCoSettlementParser` with a safe fallback to `new NetCoAdapter()`.
+  5. **Fixed (ESLint `no-unexpected-multiline` in E2E RBAC loop):** Corrected multiline indexed method invocation on `request(server)[route.method](route.path)` in `backend/test/reconciliation.e2e-spec.ts`.
+- **Final Result:** `db:validate`, `db:migrate:deploy`, `typecheck`, `lint`, `build`, 42/42 unit test files (244 tests, 91.44% line coverage on `ReconciliationModule`), and 8/8 real PostgreSQL 17 E2E suites (64 tests) all passed with separate RED/GREEN/REFACTOR/integration commits.
 
 ### Prompt 09 — Biller Runtime & Mock Servers TDD Implementation
 <a id="prompt-09"></a>

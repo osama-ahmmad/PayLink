@@ -1132,4 +1132,68 @@ describe('PaymentsService', () => {
       }),
     ).rejects.toBeInstanceOf(ConflictException);
   });
+
+  it('resolvePaymentFromReconciliation resolves UNKNOWN via PaymentStateMachine and rejects FAILED/REFUNDED/COMPLETED states', async () => {
+    const h = createHarness();
+
+    // 1. Trigger a timeout so payment enters UNKNOWN with funds held
+    vi.mocked(h.billerGatewayMock.executePayment).mockResolvedValueOnce({
+      outcome: 'TIMEOUT',
+      reason: 'ElectroCo timed out',
+    });
+
+    const unknownResult = await h.service.initiatePayment(
+      customerActor,
+      'idem-recon-unk-001',
+      {
+        billerId: '1',
+        billReference: 'MTR-RECON-1',
+        billAmount: '100.00',
+      },
+    );
+    expect(unknownResult.payment.status).toBe(PaymentStatus.UNKNOWN);
+
+    // Resolve UNKNOWN -> COMPLETED through public reconciliation contract
+    const settled = await h.service.resolvePaymentFromReconciliation({
+      paymentId: unknownResult.payment.id,
+      outcome: 'PAID',
+      externalTransactionReference: 'EC-SETTLE-1',
+      reason: 'Settlement file confirmed PAID',
+    });
+    expect(settled.status).toBe(PaymentStatus.COMPLETED);
+    expect(settled.externalTransactionReference).toBe('EC-SETTLE-1');
+
+    // Attempting to resolve terminal COMPLETED payment must fail with 409 Conflict
+    await expect(
+      h.service.resolvePaymentFromReconciliation({
+        paymentId: unknownResult.payment.id,
+        outcome: 'REJECTED',
+        reason: 'Attempted overwrite on terminal payment',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    // 2. Trigger a refused payment (FAILED -> REFUNDED) and verify reconciliation cannot overwrite it
+    vi.mocked(h.billerGatewayMock.executePayment).mockResolvedValueOnce({
+      outcome: 'REJECTED',
+      reason: 'Refused by biller',
+    });
+    const failedResult = await h.service.initiatePayment(
+      customerActor,
+      'idem-recon-fail-001',
+      {
+        billerId: '1',
+        billReference: 'MTR-RECON-2',
+        billAmount: '50.00',
+      },
+    );
+    expect(failedResult.payment.status).toBe(PaymentStatus.REFUNDED);
+
+    await expect(
+      h.service.resolvePaymentFromReconciliation({
+        paymentId: failedResult.payment.id,
+        outcome: 'PAID',
+        reason: 'Hard Case #7 must not overwrite REFUNDED payment',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
 });
