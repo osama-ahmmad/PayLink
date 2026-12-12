@@ -7,13 +7,65 @@ export interface ValidatedEnv {
   JWT_SECRET?: string;
   JWT_EXPIRES_IN_SECONDS?: number;
   BILLER_CALLBACK_SECRET?: string;
+  BILLER_CALLBACK_SECRET_TOPUPNET?: string;
+  ELECTROCO_BASE_URL?: string;
+  ELECTROCO_API_KEY?: string;
+  AQUACO_BASE_URL?: string;
+  AQUACO_API_KEY?: string;
+  TOPUPNET_BASE_URL?: string;
+  TOPUPNET_API_KEY?: string;
+  TOPUPNET_CALLBACK_URL?: string;
+  NETCO_BASE_URL?: string;
+  NETCO_API_KEY?: string;
 }
 
 const VALID_NODE_ENVS = new Set<NodeEnv>(['development', 'production', 'test']);
 const VALID_DB_PROTOCOLS = new Set(['postgresql:', 'postgres:']);
+const VALID_HTTP_PROTOCOLS = new Set(['http:', 'https:']);
 const MIN_JWT_SECRET_LENGTH = 32;
 const MIN_JWT_EXPIRES_IN_SECONDS = 60;
 const MAX_JWT_EXPIRES_IN_SECONDS = 86_400;
+
+function validateOptionalHttpUrl(
+  config: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const raw = config[key];
+  if (raw === undefined || raw === '') {
+    return undefined;
+  }
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    throw new Error(`Invalid ${key}: must be a valid http:// or https:// URL.`);
+  }
+  const trimmed = raw.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid ${key}: must be a valid http:// or https:// URL.`);
+  }
+  if (!VALID_HTTP_PROTOCOLS.has(parsed.protocol) || !parsed.hostname) {
+    throw new Error(`Invalid ${key}: must use http:// or https:// with a valid host.`);
+  }
+  return trimmed.replace(/\/+$/, '');
+}
+
+function validateOptionalSecret(
+  config: Record<string, unknown>,
+  key: string,
+  minLength: number,
+): string | undefined {
+  const raw = config[key];
+  if (raw === undefined || raw === '') {
+    return undefined;
+  }
+  if (typeof raw !== 'string' || raw.trim().length < minLength) {
+    throw new Error(
+      `Invalid ${key}: must be at least ${minLength} characters long.`,
+    );
+  }
+  return raw.trim();
+}
 
 export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
   const rawNodeEnv =
@@ -95,17 +147,49 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     validated.JWT_EXPIRES_IN_SECONDS = parsedExpires;
   }
 
-  const rawCallbackSecret = config.BILLER_CALLBACK_SECRET;
-  if (rawCallbackSecret !== undefined && rawCallbackSecret !== '') {
-    if (
-      typeof rawCallbackSecret !== 'string' ||
-      rawCallbackSecret.trim().length < 16
-    ) {
-      throw new Error(
-        'Invalid BILLER_CALLBACK_SECRET: must be at least 16 characters long.',
-      );
+  const callbackSecret = validateOptionalSecret(
+    config,
+    'BILLER_CALLBACK_SECRET',
+    16,
+  );
+  if (callbackSecret !== undefined) {
+    validated.BILLER_CALLBACK_SECRET = callbackSecret;
+  }
+
+  const topupCallbackSecret = validateOptionalSecret(
+    config,
+    'BILLER_CALLBACK_SECRET_TOPUPNET',
+    16,
+  );
+  if (topupCallbackSecret !== undefined) {
+    validated.BILLER_CALLBACK_SECRET_TOPUPNET = topupCallbackSecret;
+  }
+
+  const optionalUrlKeys = [
+    'ELECTROCO_BASE_URL',
+    'AQUACO_BASE_URL',
+    'TOPUPNET_BASE_URL',
+    'TOPUPNET_CALLBACK_URL',
+    'NETCO_BASE_URL',
+  ] as const;
+  for (const key of optionalUrlKeys) {
+    const validatedUrl = validateOptionalHttpUrl(config, key);
+    if (validatedUrl !== undefined) {
+      validated[key] = validatedUrl;
     }
-    validated.BILLER_CALLBACK_SECRET = rawCallbackSecret.trim();
+  }
+
+  const optionalApiKeyKeys = [
+    'ELECTROCO_API_KEY',
+    'AQUACO_API_KEY',
+    'TOPUPNET_API_KEY',
+    'NETCO_API_KEY',
+  ] as const;
+  for (const key of optionalApiKeyKeys) {
+    const rawKey = config[key];
+    if (typeof rawKey === 'string' && rawKey.trim().length > 0) {
+      validated[key] = rawKey.trim();
+    }
   }
 
   return validated;

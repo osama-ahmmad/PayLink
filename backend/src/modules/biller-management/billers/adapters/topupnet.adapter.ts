@@ -130,6 +130,13 @@ export class TopUpNetAdapter implements BillerAdapter {
     const baseUrl = this.requireBaseUrl(context);
     const timeoutMs = resolveTimeoutMs(context?.endpointConfig);
     const url = `${baseUrl}/recharges`;
+    const callbackUrl = this.resolveCallbackUrl(context);
+    const requestPayload: Record<string, unknown> = {
+      paymentReference: request.paymentReference,
+      billReference: request.billReference,
+      billAmount: request.billAmount,
+      ...(callbackUrl ? { callbackUrl } : {}),
+    };
 
     try {
       const response = await sendRequestWithTimeout(
@@ -141,11 +148,7 @@ export class TopUpNetAdapter implements BillerAdapter {
             ...this.buildHeaders(),
             'Idempotency-Key': request.idempotencyKey,
           },
-          body: JSON.stringify({
-            paymentReference: request.paymentReference,
-            billReference: request.billReference,
-            billAmount: request.billAmount,
-          }),
+          body: JSON.stringify(requestPayload),
         },
         timeoutMs,
         PROVIDER_NAME,
@@ -154,9 +157,7 @@ export class TopUpNetAdapter implements BillerAdapter {
       if (
         response.status === 408 ||
         response.status === 429 ||
-        response.status === 502 ||
-        response.status === 503 ||
-        response.status === 504
+        response.status >= 500
       ) {
         return {
           outcome: 'TIMEOUT',
@@ -171,18 +172,14 @@ export class TopUpNetAdapter implements BillerAdapter {
         };
       }
 
-      if (!response.ok) {
-        return {
-          outcome: 'REJECTED',
-          reason: `${PROVIDER_NAME} upstream error (HTTP ${response.status})`,
-        };
-      }
-
       const body = await this.parseJsonObject(response);
       const rawStatus =
         typeof body.status === 'string' ? body.status.toUpperCase() : '';
       const outcome =
-        response.status === 202 || rawStatus === 'ACCEPTED' || rawStatus === 'ACCEPTED_ASYNC'
+        response.status === 202 ||
+        rawStatus === 'ACCEPTED' ||
+        rawStatus === 'ACCEPTED_ASYNC' ||
+        rawStatus === 'PENDING'
           ? 'ACCEPTED_ASYNC'
           : rawStatus === 'PAID' || rawStatus === 'SUCCESS'
             ? 'PAID'
@@ -199,7 +196,8 @@ export class TopUpNetAdapter implements BillerAdapter {
     } catch (error) {
       if (
         error instanceof BillerIntegrationException &&
-        error.code === BillerIntegrationErrorCode.BILLER_TIMEOUT
+        (error.code === BillerIntegrationErrorCode.BILLER_TIMEOUT ||
+          error.code === BillerIntegrationErrorCode.BILLER_UNAVAILABLE)
       ) {
         return { outcome: 'TIMEOUT', reason: error.message };
       }
@@ -321,6 +319,20 @@ export class TopUpNetAdapter implements BillerAdapter {
       );
     }
     return baseUrl;
+  }
+
+  private resolveCallbackUrl(
+    context?: BillerAdapterRequestContext,
+  ): string | null {
+    const configured = context?.endpointConfig?.callbackUrl;
+    if (typeof configured === 'string' && configured.trim().length > 0) {
+      return configured.trim();
+    }
+    const envUrl = process.env.TOPUPNET_CALLBACK_URL;
+    if (typeof envUrl === 'string' && envUrl.trim().length > 0) {
+      return envUrl.trim();
+    }
+    return null;
   }
 
   private buildHeaders(): Record<string, string> {

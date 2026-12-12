@@ -154,9 +154,7 @@ export class ElectroCoAdapter implements BillerAdapter {
       if (
         response.status === 408 ||
         response.status === 429 ||
-        response.status === 502 ||
-        response.status === 503 ||
-        response.status === 504
+        response.status >= 500
       ) {
         return {
           outcome: 'TIMEOUT',
@@ -168,13 +166,6 @@ export class ElectroCoAdapter implements BillerAdapter {
         return {
           outcome: 'REJECTED',
           reason: `${PROVIDER_NAME} rejected payment (HTTP ${response.status})`,
-        };
-      }
-
-      if (!response.ok) {
-        return {
-          outcome: 'REJECTED',
-          reason: `${PROVIDER_NAME} upstream error (HTTP ${response.status})`,
         };
       }
 
@@ -196,7 +187,8 @@ export class ElectroCoAdapter implements BillerAdapter {
     } catch (error) {
       if (
         error instanceof BillerIntegrationException &&
-        error.code === BillerIntegrationErrorCode.BILLER_TIMEOUT
+        (error.code === BillerIntegrationErrorCode.BILLER_TIMEOUT ||
+          error.code === BillerIntegrationErrorCode.BILLER_UNAVAILABLE)
       ) {
         return {
           outcome: 'TIMEOUT',
