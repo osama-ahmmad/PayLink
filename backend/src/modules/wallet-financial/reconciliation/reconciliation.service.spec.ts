@@ -689,4 +689,206 @@ describe('ReconciliationService (TDD — Hard Case #7 & Settlement Ingestion)', 
     );
     expect(reportsForDay).toHaveLength(1);
   });
+
+  it('supports Support query APIs (listReports, getReportById, listReportEntries, listDiscrepancies, updateReportStatus) and enforces report state transitions', async () => {
+    const harness = createHarness();
+    harness.paymentsServiceMock.findPaymentsForReconciliation.mockResolvedValueOnce(
+      [
+        makePaymentSnapshot({
+          id: 960n,
+          paymentReference: 'PAY-Q-1',
+          externalTransactionReference: 'EC-Q-1',
+          billAmount: '100.00',
+          status: PaymentStatus.FAILED,
+        }),
+      ],
+    );
+
+    const csvContent = [
+      'payment_reference,external_transaction_reference,amount,status',
+      'PAY-Q-1,EC-Q-1,100.00,PAID',
+    ].join('\n');
+
+    const ingested = await harness.service.ingestAndReconcile(
+      {
+        billerId: '10',
+        fileName: 'electroco-query.csv',
+        fileChecksum: sha256(csvContent),
+        businessDate: '2026-12-12',
+        storageKey: 'settlements/electroco/query.csv',
+        csvContent,
+      },
+      makeSupportActor(),
+    );
+
+    const list = await harness.service.listReports({
+      page: 1,
+      limit: 10,
+      reportDate: '2026-12-12',
+      billerId: '10',
+      hasDiscrepancies: true,
+    });
+    expect(list.items).toHaveLength(1);
+
+    const detail = await harness.service.getReportById(ingested.report.id);
+    expect(detail.entries).toHaveLength(1);
+
+    await expect(harness.service.getReportById(999999n)).rejects.toMatchObject({
+      code: DomainErrorCode.RESOURCE_NOT_FOUND,
+      status: HttpStatus.NOT_FOUND,
+    });
+
+    const reportEntries = await harness.service.listReportEntries(
+      ingested.report.id,
+      { page: 1, limit: 10, onlyDiscrepancies: true },
+    );
+    expect(reportEntries.items).toHaveLength(1);
+
+    await expect(
+      harness.service.listReportEntries(999999n, { page: 1, limit: 10 }),
+    ).rejects.toMatchObject({
+      code: DomainErrorCode.RESOURCE_NOT_FOUND,
+      status: HttpStatus.NOT_FOUND,
+    });
+
+    const discrepancies = await harness.service.listDiscrepancies({
+      page: 1,
+      limit: 10,
+      matchResult: ReconciliationMatchResult.CRITICAL_DISCREPANCY,
+      reportDate: '2026-12-12',
+      billerId: '10',
+    });
+    expect(discrepancies.items).toHaveLength(1);
+
+    await expect(
+      harness.service.listDiscrepancies({
+        page: 1,
+        limit: 10,
+        matchResult: ReconciliationMatchResult.RECONCILED,
+      }),
+    ).rejects.toMatchObject({
+      code: DomainErrorCode.VALIDATION_ERROR,
+      status: HttpStatus.BAD_REQUEST,
+    });
+
+    const inReview = await harness.service.updateReportStatus(
+      ingested.report.id,
+      {
+        status: ReconciliationReportStatus.IN_REVIEW,
+        rationale: 'Checking Hard Case #7 entry',
+      },
+      makeSupportActor(),
+    );
+    expect(inReview.status).toBe(ReconciliationReportStatus.IN_REVIEW);
+
+    const resolved = await harness.service.updateReportStatus(
+      ingested.report.id,
+      { status: ReconciliationReportStatus.RESOLVED },
+      makeSupportActor(),
+    );
+    expect(resolved.status).toBe(ReconciliationReportStatus.RESOLVED);
+
+    await expect(
+      harness.service.updateReportStatus(
+        ingested.report.id,
+        { status: ReconciliationReportStatus.IN_REVIEW },
+        makeSupportActor(),
+      ),
+    ).rejects.toMatchObject({
+      code: DomainErrorCode.INVALID_STATE_TRANSITION,
+      status: HttpStatus.CONFLICT,
+    });
+  });
+
+  it('marks SettlementFile FAILED on transactional persistence error, leaves zero report, and allows clean retry on same fileChecksum', async () => {
+    const harness = createHarness();
+    harness.paymentsServiceMock.findPaymentsForReconciliation.mockResolvedValue([
+      makePaymentSnapshot({
+        id: 970n,
+        paymentReference: 'PAY-RETRY-1',
+        externalTransactionReference: 'EC-RETRY-1',
+        billAmount: '80.00',
+        status: PaymentStatus.COMPLETED,
+      }),
+    ]);
+
+    const csvContent = [
+      'payment_reference,external_transaction_reference,amount,status',
+      'PAY-RETRY-1,EC-RETRY-1,80.00,PAID',
+    ].join('\n');
+    const checksum = sha256(csvContent);
+
+    // Simulate failure during report persistence on first attempt
+    harness.prismaMock.reconciliationReport.create.mockRejectedValueOnce(
+      new Error('Simulated DB transient write failure'),
+    );
+
+    await expect(
+      harness.service.ingestAndReconcile({
+        billerId: '10',
+        fileName: 'electroco-retry.csv',
+        fileChecksum: checksum,
+        businessDate: '2026-12-12',
+        storageKey: 'settlements/electroco/retry.csv',
+        csvContent,
+      }),
+    ).rejects.toThrow('Simulated DB transient write failure');
+
+    expect(harness.settlementFiles.get(checksum)?.status).toBe(
+      SettlementFileStatus.FAILED,
+    );
+    expect(harness.reports.size).toBe(0);
+
+    // Retry with identical checksum reclaims FAILED file cleanly
+    const retried = await harness.service.ingestAndReconcile({
+      billerId: '10',
+      fileName: 'electroco-retry.csv',
+      fileChecksum: checksum,
+      businessDate: '2026-12-12',
+      storageKey: 'settlements/electroco/retry.csv',
+      csvContent,
+    });
+    expect(retried.idempotentReplay).toBe(false);
+    expect(retried.settlementFile.status).toBe(SettlementFileStatus.PROCESSED);
+    expect(retried.report.matchedRecords).toBe(1);
+  });
+
+  it('flags CRITICAL_DISCREPANCY if resolving an UNKNOWN payment throws a concurrency conflict instead of crashing the report', async () => {
+    const harness = createHarness();
+    harness.paymentsServiceMock.findPaymentsForReconciliation.mockResolvedValueOnce(
+      [
+        makePaymentSnapshot({
+          id: 980n,
+          paymentReference: 'PAY-CONC-UNK',
+          externalTransactionReference: 'EC-CONC-UNK',
+          billAmount: '90.00',
+          status: PaymentStatus.UNKNOWN,
+        }),
+      ],
+    );
+    harness.paymentsServiceMock.resolvePaymentFromReconciliation.mockRejectedValueOnce(
+      new Error('Stale concurrent payment transition'),
+    );
+
+    const csvContent = [
+      'payment_reference,external_transaction_reference,amount,status',
+      'PAY-CONC-UNK,EC-CONC-UNK,90.00,PAID',
+    ].join('\n');
+
+    const result = await harness.service.ingestAndReconcile({
+      billerId: '10',
+      fileName: 'electroco-conc.csv',
+      fileChecksum: sha256(csvContent),
+      businessDate: '2026-12-12',
+      storageKey: 'settlements/electroco/conc.csv',
+      csvContent,
+    });
+
+    expect(result.report.discrepancyRecords).toBe(1);
+    expect(result.entries[0]).toMatchObject({
+      paymentId: 980n,
+      matchResult: ReconciliationMatchResult.CRITICAL_DISCREPANCY,
+      resolutionAction: 'SUPPORT_REVIEW_LATE_SETTLEMENT_RESOLUTION_FAILED',
+    });
+  });
 });

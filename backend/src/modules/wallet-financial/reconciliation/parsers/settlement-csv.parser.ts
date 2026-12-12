@@ -274,11 +274,16 @@ export class NetCoSettlementParser implements SettlementFileParser {
   };
 
   constructor(@Optional() billerAdapterFactory?: BillerAdapterFactory) {
-    const resolved = billerAdapterFactory?.resolveAdapter({
-      code: 'NETCO',
-      protocol: BillerProtocol.BATCH_CSV,
-    });
-    if (resolved && resolved instanceof NetCoAdapter) {
+    let resolved: unknown;
+    try {
+      resolved = billerAdapterFactory?.resolveAdapter({
+        code: 'NETCO',
+        protocol: BillerProtocol.BATCH_CSV,
+      });
+    } catch {
+      resolved = undefined;
+    }
+    if (resolved instanceof NetCoAdapter) {
       this.netCoAdapter = resolved;
     } else {
       this.netCoAdapter = new NetCoAdapter();
