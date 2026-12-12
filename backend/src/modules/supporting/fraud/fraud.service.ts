@@ -1,251 +1,136 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
-import {
-  AccountStatus,
-  PaymentStatus,
-} from '../../../common/enums/domain.enums.js';
-import {
-  DomainErrorCode,
-  DomainException,
-} from '../../../common/exceptions/domain.exception.js';
+import { Injectable } from '@nestjs/common';
 import type { DecimalAmountString } from '../../../common/types/shared-contracts.interface.js';
-import { sumMoneyAmounts } from '../../../common/utils/serialization.util.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
-import type { PrismaTransactionClient } from '../../../prisma/prisma.types.js';
 import { LimitsService } from '../../identity-administration/limits/limits.service.js';
-import type { UserProfileDto } from '../../identity-administration/users/dto/user-account.dto.js';
 import { UsersService } from '../../identity-administration/users/users.service.js';
+import { AccountStatusFraudCheck } from './handlers/account-status.fraud-check.js';
+import { RollingDailyLimitFraudCheck } from './handlers/rolling-daily-limit.fraud-check.js';
+import { SinglePaymentLimitFraudCheck } from './handlers/single-payment-limit.fraud-check.js';
+import { VelocityLimitFraudCheck } from './handlers/velocity-limit.fraud-check.js';
+import type {
+  FraudCheckContext,
+  FraudCheckHandler,
+  FraudEvaluationOptions,
+} from './interfaces/fraud-check.interface.js';
 
-export const ROLLING_24H_WINDOW_MS = 24 * 60 * 60_000;
-export const VELOCITY_WINDOW_MS = 60_000;
-export const VELOCITY_MAX_PAYMENTS_IN_WINDOW = 5;
-export const VELOCITY_BLOCK_DURATION_MS = 10 * 60_000;
-
-export const ROLLING_24H_QUALIFYING_STATUSES: readonly PaymentStatus[] = [
-  PaymentStatus.COMPLETED,
-  PaymentStatus.FUNDS_HELD,
-  PaymentStatus.SENT_TO_BILLER,
-  PaymentStatus.UNKNOWN,
-];
-
-export interface FraudEvaluationOptions {
-  readonly payerWalletId?: bigint;
-  readonly currentPaymentId?: bigint;
-  readonly now?: Date;
-  readonly tx?: PrismaTransactionClient;
-  readonly ipAddress?: string | null;
-}
+export {
+  type FraudCheckContext,
+  type FraudCheckHandler,
+  type FraudEvaluationOptions,
+  ROLLING_24H_QUALIFYING_STATUSES,
+  ROLLING_24H_WINDOW_MS,
+  VELOCITY_BLOCK_DURATION_MS,
+  VELOCITY_MAX_PAYMENTS_IN_WINDOW,
+  VELOCITY_WINDOW_MS,
+} from './interfaces/fraud-check.interface.js';
 
 /**
- * Cross-cutting fraud detection & velocity-control service (FR-18, FR-19, UC-09, BR-PAY-01..02, BR-FRD-01).
+ * Cross-cutting fraud detection & velocity-control service
+ * (FR-18, FR-19, UC-09, BR-PAY-01..02, BR-FRD-01).
  *
  * Owner: Shimaa (Supporting Module).
- * Evaluates checks in required order before wallet funds are held:
- *   1. Account Status Check (including safe auto-expiry of VELOCITY_BLOCKED)
- *   2. Single-Payment Limit Check
- *   3. Rolling 24-Hour Tier Limit Check
- *   4. Velocity 5-in-60s Check (sets VELOCITY_BLOCKED for 10 minutes on 6th attempt)
+ * Implements the Chain of Responsibility pattern (Brief §3.4, 5th Design Pattern)
+ * with immutable, concurrency-safe handler pipelines executed before wallet hold:
+ *   1. AccountStatusFraudCheck
+ *   2. SinglePaymentLimitFraudCheck
+ *   3. RollingDailyLimitFraudCheck
+ *   4. VelocityLimitFraudCheck
+ *
+ * Does not own wallet balances, ledger postings, or payment state transitions.
  */
 @Injectable()
 export class FraudService {
+  private readonly eligibilityChainHead: FraudCheckHandler;
+  private readonly velocityChainHead: FraudCheckHandler;
+  private readonly eligibilityCheckOrder: readonly string[];
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly usersService: UsersService,
     private readonly limitsService: LimitsService,
-  ) {}
+  ) {
+    // Pipeline 1: Full payment eligibility chain (wired once — zero mutable state per request)
+    const accountStatusCheck = new AccountStatusFraudCheck(this.usersService);
+    const singleLimitCheck = new SinglePaymentLimitFraudCheck(
+      this.limitsService,
+    );
+    const rollingDailyLimitCheck = new RollingDailyLimitFraudCheck(
+      this.prisma,
+      this.limitsService,
+    );
+    const velocityCheck = new VelocityLimitFraudCheck(
+      this.prisma,
+      this.usersService,
+    );
 
-  private async evaluateAccountStatus(
-    userId: bigint,
-    now: Date,
-    tx?: PrismaTransactionClient,
-    ipAddress?: string | null,
-  ): Promise<UserProfileDto> {
-    let user = await this.usersService.findById(userId, tx);
-    if (!user) {
-      throw new DomainException(
-        DomainErrorCode.RESOURCE_NOT_FOUND,
-        'User account not found',
-        HttpStatus.NOT_FOUND,
-      );
-    }
+    accountStatusCheck
+      .setNext(singleLimitCheck)
+      .setNext(rollingDailyLimitCheck)
+      .setNext(velocityCheck);
 
-    if (
-      user.status === AccountStatus.DEACTIVATED ||
-      user.deletedAt !== null
-    ) {
-      throw new DomainException(
-        DomainErrorCode.ACCOUNT_BLOCKED,
-        'Account is deactivated and cannot initiate payments',
-        HttpStatus.FORBIDDEN,
-      );
-    }
+    this.eligibilityChainHead = accountStatusCheck;
+    this.eligibilityCheckOrder = [
+      accountStatusCheck.name,
+      singleLimitCheck.name,
+      rollingDailyLimitCheck.name,
+      velocityCheck.name,
+    ];
 
-    if (user.status === AccountStatus.MANUALLY_BLOCKED) {
-      throw new DomainException(
-        DomainErrorCode.ACCOUNT_BLOCKED,
-        'Account is manually blocked and cannot initiate payments',
-        HttpStatus.FORBIDDEN,
-      );
-    }
-
-    if (user.status === AccountStatus.VELOCITY_BLOCKED) {
-      if (
-        user.velocityBlockedUntil !== null &&
-        user.velocityBlockedUntil.getTime() > now.getTime()
-      ) {
-        throw new DomainException(
-          DomainErrorCode.VELOCITY_BLOCKED,
-          `Account is temporarily velocity-blocked until ${user.velocityBlockedUntil.toISOString()}`,
-          HttpStatus.UNPROCESSABLE_ENTITY,
-        );
-      }
-
-      const refreshed = await this.usersService.clearExpiredVelocityBlock(
-        user.id,
-        now,
-        tx,
-        ipAddress,
-      );
-      if (!refreshed) {
-        throw new DomainException(
-          DomainErrorCode.RESOURCE_NOT_FOUND,
-          'User account not found',
-          HttpStatus.NOT_FOUND,
-        );
-      }
-
-      if (
-        refreshed.status === AccountStatus.DEACTIVATED ||
-        refreshed.deletedAt !== null ||
-        refreshed.status === AccountStatus.MANUALLY_BLOCKED
-      ) {
-        throw new DomainException(
-          DomainErrorCode.ACCOUNT_BLOCKED,
-          'Account is blocked or deactivated and cannot initiate payments',
-          HttpStatus.FORBIDDEN,
-        );
-      }
-
-      user = refreshed;
-    }
-
-    return user;
+    // Pipeline 2: Standalone velocity evaluation chain (Account Status -> Velocity)
+    const velocityAccountCheck = new AccountStatusFraudCheck(this.usersService);
+    const standaloneVelocityCheck = new VelocityLimitFraudCheck(
+      this.prisma,
+      this.usersService,
+    );
+    velocityAccountCheck.setNext(standaloneVelocityCheck);
+    this.velocityChainHead = velocityAccountCheck;
   }
 
-  private async checkVelocityForUser(
-    user: UserProfileDto,
-    options?: FraudEvaluationOptions,
-  ): Promise<void> {
-    const now = options?.now ?? new Date();
-    const db = options?.tx ?? this.prisma;
-    const payerWalletId = options?.payerWalletId ?? user.walletId;
-    const windowStart = new Date(now.getTime() - VELOCITY_WINDOW_MS);
-
-    const priorAttemptsInWindow = await db.payment.count({
-      where: {
-        ...(payerWalletId !== null
-          ? { payerWalletId }
-          : { initiatedByUserId: user.id }),
-        ...(options?.currentPaymentId !== undefined
-          ? { id: { not: options.currentPaymentId } }
-          : {}),
-        createdAt: { gte: windowStart },
-        status: { not: PaymentStatus.INITIATED },
-      },
-    });
-
-    if (priorAttemptsInWindow >= VELOCITY_MAX_PAYMENTS_IN_WINDOW) {
-      const blockedUntil = new Date(now.getTime() + VELOCITY_BLOCK_DURATION_MS);
-      const rationale = `Velocity limit exceeded: more than ${VELOCITY_MAX_PAYMENTS_IN_WINDOW} payment attempts within 60 seconds (${priorAttemptsInWindow + 1} attempts detected)`;
-
-      await this.usersService.applyVelocityBlock(
-        user.id,
-        blockedUntil,
-        rationale,
-        options?.tx,
-        options?.ipAddress,
-      );
-
-      throw new DomainException(
-        DomainErrorCode.VELOCITY_BLOCKED,
-        `Velocity limit exceeded: more than ${VELOCITY_MAX_PAYMENTS_IN_WINDOW} payment attempts within 60 seconds. Account is blocked for 10 minutes until ${blockedUntil.toISOString()}`,
-        HttpStatus.UNPROCESSABLE_ENTITY,
-      );
-    }
+  /**
+   * Exposes the ordered Chain of Responsibility check sequence for observability
+   * and unit verification.
+   */
+  getEligibilityCheckOrder(): readonly string[] {
+    return this.eligibilityCheckOrder;
   }
 
+  /**
+   * Executes the full 4-step Chain of Responsibility before wallet funds are held.
+   */
   async evaluatePaymentEligibility(
     userId: bigint,
     billAmount: DecimalAmountString,
     options?: FraudEvaluationOptions,
   ): Promise<void> {
-    const now = options?.now ?? new Date();
-    const tx = options?.tx;
-
-    // 1. Account Status Check (including safe expired-velocity auto-unblock)
-    const user = await this.evaluateAccountStatus(
+    const context: FraudCheckContext = {
       userId,
-      now,
-      tx,
-      options?.ipAddress,
-    );
+      billAmount,
+      payerWalletId: options?.payerWalletId ?? null,
+      currentPaymentId: options?.currentPaymentId,
+      now: options?.now ?? new Date(),
+      tx: options?.tx,
+      ipAddress: options?.ipAddress,
+    };
 
-    // 2. Single-Payment Limit Check (BR-PAY-01, FR-18)
-    await this.limitsService.assertPaymentWithinLimits(
-      {
-        verificationTier: user.verificationTier,
-        amount: billAmount,
-      },
-      tx,
-    );
-
-    // 3. Rolling 24-Hour Tier Limit Check (BR-PAY-02, FR-18)
-    const db = tx ?? this.prisma;
-    const payerWalletId = options?.payerWalletId ?? user.walletId;
-    const window24hStart = new Date(now.getTime() - ROLLING_24H_WINDOW_MS);
-
-    const recentPayments = await db.payment.findMany({
-      where: {
-        ...(payerWalletId !== null
-          ? { payerWalletId }
-          : { initiatedByUserId: user.id }),
-        ...(options?.currentPaymentId !== undefined
-          ? { id: { not: options.currentPaymentId } }
-          : {}),
-        createdAt: { gte: window24hStart },
-        status: { in: [...ROLLING_24H_QUALIFYING_STATUSES] },
-      },
-      select: { billAmount: true },
-    });
-
-    const rolling24hTotal =
-      recentPayments.length > 0
-        ? sumMoneyAmounts(...recentPayments.map((p) => p.billAmount))
-        : '0.00';
-
-    await this.limitsService.assertPaymentWithinLimits(
-      {
-        verificationTier: user.verificationTier,
-        amount: billAmount,
-        rolling24hTotal,
-      },
-      tx,
-    );
-
-    // 4. Velocity 5-in-60s Check (BR-FRD-01, FR-19, UC-09)
-    await this.checkVelocityForUser(user, { ...options, now });
+    await this.eligibilityChainHead.handle(context);
   }
 
+  /**
+   * Executes standalone account-status + 5-in-60s velocity evaluation.
+   */
   async evaluateVelocityWindow(
     userId: bigint,
     options?: FraudEvaluationOptions,
   ): Promise<void> {
-    const now = options?.now ?? new Date();
-    const user = await this.evaluateAccountStatus(
+    const context: FraudCheckContext = {
       userId,
-      now,
-      options?.tx,
-      options?.ipAddress,
-    );
-    await this.checkVelocityForUser(user, { ...options, now });
+      payerWalletId: options?.payerWalletId ?? null,
+      currentPaymentId: options?.currentPaymentId,
+      now: options?.now ?? new Date(),
+      tx: options?.tx,
+      ipAddress: options?.ipAddress,
+    };
+
+    await this.velocityChainHead.handle(context);
   }
 }
