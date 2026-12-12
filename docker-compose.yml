@@ -15,9 +15,22 @@ services:
       NODE_ENV: production
       PORT: 3000
       DATABASE_URL: postgresql://${POSTGRES_USER:-paylink_user}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-paylink}?schema=public
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_EXPIRES_IN_SECONDS: ${JWT_EXPIRES_IN_SECONDS:-3600}
+      BILLER_CALLBACK_SECRET: ${BILLER_CALLBACK_SECRET:-}
+      ELECTROCO_BASE_URL: http://mock-electroco:4001
+      AQUACO_BASE_URL: http://mock-aquaco:4002/soap
+      TOPUPNET_BASE_URL: http://mock-topupnet:4003
+      TOPUPNET_CALLBACK_URL: http://app:3000/api/v1/payments/callbacks/TOPUPNET
 
     depends_on:
       db:
+        condition: service_healthy
+      mock-electroco:
+        condition: service_healthy
+      mock-aquaco:
+        condition: service_healthy
+      mock-topupnet:
         condition: service_healthy
 
     healthcheck:
@@ -64,6 +77,106 @@ services:
       timeout: 3s
       retries: 10
       start_period: 10s
+
+    networks:
+      - paylink-network
+
+
+  # Mock Biller: ElectroCo (REST/JSON synchronous)
+  mock-electroco:
+    build:
+      context: ./mock-billers
+      dockerfile: electroco/Dockerfile
+
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:${ELECTROCO_MOCK_PORT:-4001}:4001"
+
+    environment:
+      NODE_ENV: ${MOCK_BILLER_NODE_ENV:-development}
+      PORT: 4001
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4001/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+    networks:
+      - paylink-network
+
+
+  # Mock Biller: AquaCo (SOAP-style XML over HTTP)
+  mock-aquaco:
+    build:
+      context: ./mock-billers
+      dockerfile: aquaco/Dockerfile
+
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:${AQUACO_MOCK_PORT:-4002}:4002"
+
+    environment:
+      NODE_ENV: ${MOCK_BILLER_NODE_ENV:-development}
+      PORT: 4002
+      MOCK_DEFAULT_DELAY_MS: ${AQUACO_MOCK_DELAY_MS:-0}
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4002/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+    networks:
+      - paylink-network
+
+
+  # Mock Biller: TopUpNet (REST/JSON asynchronous + signed HMAC callback)
+  mock-topupnet:
+    build:
+      context: ./mock-billers
+      dockerfile: topupnet/Dockerfile
+
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:${TOPUPNET_MOCK_PORT:-4003}:4003"
+
+    environment:
+      NODE_ENV: ${MOCK_BILLER_NODE_ENV:-development}
+      PORT: 4003
+      TOPUPNET_CALLBACK_URL: http://app:3000/api/v1/payments/callbacks/TOPUPNET
+      TOPUPNET_CALLBACK_DELAY_MS: ${TOPUPNET_CALLBACK_DELAY_MS:-1500}
+      BILLER_CALLBACK_SECRET: ${BILLER_CALLBACK_SECRET:-}
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4003/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
 
     networks:
       - paylink-network
