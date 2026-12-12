@@ -17,6 +17,8 @@ import {
 import {
   defaultBillerHttpTransport,
   isExplicitMockMode,
+  isTransientHttpStatus,
+  normalizeTransientAdapterError,
   resolveConfiguredBaseUrl,
   resolveEnvApiKey,
   resolveTimeoutMs,
@@ -118,11 +120,14 @@ export class AquaCoAdapter implements BillerAdapter {
 
     const xml = await response.text();
     if (xml.includes('Fault') || (response.status >= 400 && response.status < 500)) {
+      const faultCode =
+        extractXmlTag(xml, 'faultcode') ?? extractXmlTag(xml, 'ErrorCode');
       const faultString = extractXmlTag(xml, 'faultstring');
+      const faultDetail = [faultCode, faultString].filter(Boolean).join(': ');
       throw new BillerIntegrationException(
         BillerIntegrationErrorCode.BILLER_REJECTED,
-        faultString
-          ? `${PROVIDER_NAME} rejected the bill inquiry: ${faultString}`
+        faultDetail
+          ? `${PROVIDER_NAME} rejected the bill inquiry (${faultDetail})`
           : `${PROVIDER_NAME} rejected the bill inquiry (HTTP ${response.status})`,
         HttpStatus.UNPROCESSABLE_ENTITY,
       );
@@ -137,8 +142,12 @@ export class AquaCoAdapter implements BillerAdapter {
     }
 
     const billReference =
-      extractXmlTag(xml, 'BillReference') ?? accountReference;
-    const outstandingAmount = extractXmlTag(xml, 'OutstandingAmount');
+      extractXmlTag(xml, 'BillReference') ??
+      extractXmlTag(xml, 'SubscriberNumber') ??
+      accountReference;
+    const outstandingAmount =
+      extractXmlTag(xml, 'OutstandingAmount') ??
+      extractXmlTag(xml, 'BalanceDue');
 
     return validateInquiryResult(
       {
@@ -202,14 +211,7 @@ export class AquaCoAdapter implements BillerAdapter {
       );
 
       const xml = await response.text();
-      if (
-        !xml.includes('Fault') &&
-        (response.status === 408 ||
-          response.status === 429 ||
-          response.status === 502 ||
-          response.status === 503 ||
-          response.status === 504)
-      ) {
+      if (!xml.includes('Fault') && isTransientHttpStatus(response.status)) {
         return {
           outcome: 'TIMEOUT',
           reason: `${PROVIDER_NAME} transient upstream error (HTTP ${response.status})`,
@@ -217,17 +219,26 @@ export class AquaCoAdapter implements BillerAdapter {
       }
 
       if (xml.includes('Fault') || !response.ok) {
-        const fault = extractXmlTag(xml, 'faultstring');
+        const faultCode =
+          extractXmlTag(xml, 'faultcode') ?? extractXmlTag(xml, 'ErrorCode');
+        const faultString = extractXmlTag(xml, 'faultstring');
+        const faultDetail = [faultCode, faultString].filter(Boolean).join(': ');
         return {
           outcome: 'REJECTED',
           reason:
-            fault ??
+            faultDetail ||
             `${PROVIDER_NAME} rejected payment (HTTP ${response.status})`,
         };
       }
 
-      const status = (extractXmlTag(xml, 'Status') ?? '').toUpperCase();
-      const externalRef = extractXmlTag(xml, 'ExternalTransactionReference');
+      const status = (
+        extractXmlTag(xml, 'Status') ??
+        extractXmlTag(xml, 'PaymentStatus') ??
+        ''
+      ).toUpperCase();
+      const externalRef =
+        extractXmlTag(xml, 'ExternalTransactionReference') ??
+        extractXmlTag(xml, 'ReceiptNumber');
       const reason = extractXmlTag(xml, 'Reason');
       const outcome =
         status === 'PAID' || status === 'CONFIRMED_PAID'
@@ -238,11 +249,9 @@ export class AquaCoAdapter implements BillerAdapter {
 
       return validatePaymentOutcome(outcome, externalRef, reason, PROVIDER_NAME);
     } catch (error) {
-      if (
-        error instanceof BillerIntegrationException &&
-        error.code === BillerIntegrationErrorCode.BILLER_TIMEOUT
-      ) {
-        return { outcome: 'TIMEOUT', reason: error.message };
+      const normalized = normalizeTransientAdapterError(error);
+      if (normalized) {
+        return normalized;
       }
       throw error;
     }
@@ -283,8 +292,14 @@ export class AquaCoAdapter implements BillerAdapter {
       }
 
       const xml = await response.text();
-      const status = (extractXmlTag(xml, 'Status') ?? '').toUpperCase();
-      const externalRef = extractXmlTag(xml, 'ExternalTransactionReference');
+      const status = (
+        extractXmlTag(xml, 'Status') ??
+        extractXmlTag(xml, 'PaymentStatus') ??
+        ''
+      ).toUpperCase();
+      const externalRef =
+        extractXmlTag(xml, 'ExternalTransactionReference') ??
+        extractXmlTag(xml, 'ReceiptNumber');
       const reason = extractXmlTag(xml, 'Reason');
       const outcome =
         status === 'PAID' || status === 'CONFIRMED_PAID'
@@ -295,11 +310,9 @@ export class AquaCoAdapter implements BillerAdapter {
 
       return validatePaymentOutcome(outcome, externalRef, reason, PROVIDER_NAME);
     } catch (error) {
-      if (
-        error instanceof BillerIntegrationException &&
-        error.code === BillerIntegrationErrorCode.BILLER_TIMEOUT
-      ) {
-        return { outcome: 'TIMEOUT', reason: error.message };
+      const normalized = normalizeTransientAdapterError(error);
+      if (normalized) {
+        return normalized;
       }
       throw error;
     }
