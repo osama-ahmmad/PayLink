@@ -194,6 +194,19 @@ All routes below mount under `/api/v1`, are strictly read-only (immutable append
 > - **RBAC Scope (`UC-12` vs Admin Query):** Global paginated audit log search (`GET /api/v1/audit-logs`) and direct ID lookup (`GET /api/v1/audit-logs/:id`) require `ADMIN`, while entity-scoped trail inspection (`GET /api/v1/audit-logs/entities/:entityType/:entityId`) permits `ADMIN` and `SUPPORT` per `UC-12`. `CUSTOMER` and `AGENT` receive `403 Forbidden` on all audit endpoints.
 > - **Identity Audit Bridge (`FR-25`):** `IdentityAuditBridge` (`backend/src/modules/identity-administration/common/safe-audit.util.ts`) now delegates directly to `AuditService.record(input, tx)` without swallowing errors, guaranteeing transactional atomicity on Identity mutations.
 
+### 1.7 Supporting — ReconciliationModule (6 Routes — Owner: Ahmed)
+
+All routes below mount under `/api/v1/reconciliation`, require Bearer authentication with `SUPPORT` or `ADMIN` role (`401` unauthenticated, `403` `CUSTOMER`/`AGENT`), return the standard `{ success: true, data, meta? }` envelope, serialize `BigInt` IDs and `DECIMAL(18, 2)` EGP amounts as exact strings, and persist `SettlementFile`, `ReconciliationReport`, `ReconciliationEntry`, `AuditLog`, and `OutboxEvent` records atomically. Covered by unit tests (`backend/src/modules/wallet-financial/reconciliation/**/*.spec.ts`, 91.44% line coverage) and PostgreSQL 17 integration/E2E tests (`backend/test/reconciliation.e2e-spec.ts`).
+
+| Module | Method & Route | Auth / Roles | Request DTO / Params | Success Status | Key Error Statuses | Requirements |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `reconciliation` | `POST /api/v1/reconciliation/settlement-files` | Bearer (`SUPPORT`, `ADMIN`) | `IngestSettlementFileDto` | `201 Created` (new) or `200 OK` (`idempotentReplay: true`) | `400`, `401`, `403`, `404`, `409` | `FR-26`, `US-27`, `UC-07`, Hard Case #7 |
+| `reconciliation` | `GET /api/v1/reconciliation/reports` | Bearer (`SUPPORT`, `ADMIN`) | `ListReconciliationReportsQueryDto` (`reportDate`, `billerId`, `status`, `hasDiscrepancies`, `page`, `limit`) | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-26`, `US-27`, `UC-07` |
+| `reconciliation` | `GET /api/v1/reconciliation/discrepancies` | Bearer (`SUPPORT`, `ADMIN`) | `ListDiscrepanciesQueryDto` (`matchResult`, `reportDate`, `billerId`, `reportStatus`, `page`, `limit`) | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-26`, `US-27`, Hard Case #7 |
+| `reconciliation` | `GET /api/v1/reconciliation/reports/:id` | Bearer (`SUPPORT`, `ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-26`, `US-27`, `UC-07` |
+| `reconciliation` | `GET /api/v1/reconciliation/reports/:id/entries` | Bearer (`SUPPORT`, `ADMIN`) | `:id`, `ListReconciliationEntriesQueryDto` (`matchResult`, `onlyDiscrepancies`, `paymentId`, `billerTransactionRef`, `page`, `limit`) | `200 OK` *(paginated)* | `400`, `401`, `403`, `404` | `FR-26`, `US-27`, `UC-07` |
+| `reconciliation` | `PATCH /api/v1/reconciliation/reports/:id/status` | Bearer (`SUPPORT`, `ADMIN`) | `:id`, `UpdateReconciliationReportStatusDto` (`GENERATED -> IN_REVIEW -> RESOLVED`) | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-26`, `US-27`, `FR-25` |
+
 ---
 
 ## 2. Partial Endpoints
@@ -220,5 +233,5 @@ The following operations are derived from `docs/requirements.md` (`FR-01`–`FR-
 | `wallets` | Agent cash deposit wallet top-up (`Agent -> Customer`) | `FR-04`, `US-07`, `UC-03`, `ASM-05` | `AGENT` | **Planned** |
 | `fees` | Dynamically update fixed, percentage, or tiered fee formulas | `FR-16`, `FR-24`, `US-30`, `UC-11` | `ADMIN` | **Planned** |
 | `promotions` | Configure promotional zero-fee campaign windows per biller | `FR-16`, `FR-24`, `US-31`, `APR-08` | `ADMIN` | **Planned** |
-| `reconciliation` | Ingest daily settlement file & view discrepancy reports | `FR-26`, `US-27`, `UC-07` | `SUPPORT`, `ADMIN` | **Planned** |
+| `reconciliation` | Ingest daily settlement file & view discrepancy reports | `FR-26`, `US-27`, `UC-07` | `SUPPORT`, `ADMIN` | **Implemented** *(see §1.7)* |
 | `audit` | Inspect immutable audit trail for entity/transaction | `FR-25`, `UC-12`, `NFR-AUD-01` | `ADMIN` (global/by-id), `SUPPORT`/`ADMIN` (entity trail) | **Implemented** *(see §1.6)* |
