@@ -4,6 +4,7 @@ import { BillersModule } from '../../biller-management/billers/billers.module.js
 import { PaymentsModule } from '../../payment-processing/payments/payments.module.js';
 import { AuditModule } from '../../supporting/audit/audit.module.js';
 import { NotificationsModule } from '../../supporting/notifications/notifications.module.js';
+import { ReconciliationController } from './reconciliation.controller.js';
 import { ReconciliationService } from './reconciliation.service.js';
 
 @Module({
@@ -14,6 +15,7 @@ import { ReconciliationService } from './reconciliation.service.js';
     AuditModule,
     NotificationsModule,
   ],
+  controllers: [ReconciliationController],
   providers: [ReconciliationService],
   exports: [ReconciliationService],
 })

@@ -13,6 +13,7 @@ import {
 } from '../../../common/enums/domain.enums.js';
 import { DomainErrorCode } from '../../../common/exceptions/domain.exception.js';
 import type { AuthenticatedUser } from '../../../common/types/authenticated-user.interface.js';
+import type { DecimalInput } from '../../../common/utils/serialization.util.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaService } from '../../../prisma/prisma.service.js';
 import type { BillersService } from '../../biller-management/billers/billers.service.js';
@@ -30,7 +31,6 @@ function makeSupportActor(): AuthenticatedUser {
     userId: 77n,
     role: UserRole.SUPPORT,
     phoneNumber: '01000000077',
-    email: 'support@paylink.local',
   };
 }
 
@@ -226,15 +226,14 @@ function createHarness() {
               id: nextEntryId++,
               paymentId: null,
               internalStatus: null,
-              internalAmount: null,
               resolutionAction: null,
               createdAt: now,
               updatedAt: now,
               ...item,
-              billerAmount: new Prisma.Decimal(item.billerAmount as Prisma.Decimal.Value),
+              billerAmount: new Prisma.Decimal(item.billerAmount as DecimalInput),
               internalAmount:
                 item.internalAmount !== undefined && item.internalAmount !== null
-                  ? new Prisma.Decimal(item.internalAmount as Prisma.Decimal.Value)
+                  ? new Prisma.Decimal(item.internalAmount as DecimalInput)
                   : null,
             };
             entries.push(row);
@@ -323,7 +322,7 @@ describe('ReconciliationService (TDD — Hard Case #7 & Settlement Ingestion)', 
       'PAY-20261212-HC7,EC-TX-HC7,MTR-00123456,350.00,EGP,PAID',
     ].join('\n');
 
-    const result = (await harness.service.ingestAndReconcile(
+    const result = await harness.service.ingestAndReconcile(
       {
         billerId: '10',
         fileName: 'electroco-2026-12-12.csv',
@@ -331,28 +330,9 @@ describe('ReconciliationService (TDD — Hard Case #7 & Settlement Ingestion)', 
         businessDate: '2026-12-12',
         storageKey: 'settlements/electroco/2026-12-12.csv',
         csvContent,
-      } as never,
+      },
       makeSupportActor(),
-    )) as {
-      idempotentReplay: boolean;
-      settlementFile: { status: SettlementFileStatus; recordCount: number };
-      report: {
-        totalRecords: number;
-        matchedRecords: number;
-        discrepancyRecords: number;
-        status: ReconciliationReportStatus;
-      };
-      entries: Array<{
-        paymentId: bigint | null;
-        billerTransactionRef: string;
-        billerStatus: string;
-        internalStatus: PaymentStatus | null;
-        billerAmount: string;
-        internalAmount: string | null;
-        matchResult: ReconciliationMatchResult;
-        resolutionAction: string | null;
-      }>;
-    };
+    );
 
     expect(result.idempotentReplay).toBe(false);
     expect(result.settlementFile.status).toBe(SettlementFileStatus.PROCESSED);
@@ -414,20 +394,14 @@ describe('ReconciliationService (TDD — Hard Case #7 & Settlement Ingestion)', 
       'PAY-20261212-REF,EC-TX-REF,125.75,PAID',
     ].join('\n');
 
-    const result = (await harness.service.ingestAndReconcile({
+    const result = await harness.service.ingestAndReconcile({
       billerId: '10',
       fileName: 'electroco-ref.csv',
       fileChecksum: sha256(csvContent),
       businessDate: '2026-12-12',
       storageKey: 'settlements/electroco/ref.csv',
       csvContent,
-    } as never)) as {
-      report: { discrepancyRecords: number; matchedRecords: number };
-      entries: Array<{
-        matchResult: ReconciliationMatchResult;
-        internalStatus: PaymentStatus | null;
-      }>;
-    };
+    });
 
     expect(result.report.discrepancyRecords).toBe(1);
     expect(result.report.matchedRecords).toBe(0);
@@ -467,26 +441,14 @@ describe('ReconciliationService (TDD — Hard Case #7 & Settlement Ingestion)', 
       'PAY-AMT-2,EC-AMT-2,350.01,PAID',
     ].join('\n');
 
-    const result = (await harness.service.ingestAndReconcile({
+    const result = await harness.service.ingestAndReconcile({
       billerId: '10',
       fileName: 'electroco-mix.csv',
       fileChecksum: sha256(csvContent),
       businessDate: '2026-12-12',
       storageKey: 'settlements/electroco/mix.csv',
       csvContent,
-    } as never)) as {
-      report: {
-        totalRecords: number;
-        matchedRecords: number;
-        discrepancyRecords: number;
-      };
-      entries: Array<{
-        paymentId: bigint | null;
-        matchResult: ReconciliationMatchResult;
-        billerAmount: string;
-        internalAmount: string | null;
-      }>;
-    };
+    });
 
     expect(result.report.totalRecords).toBe(2);
     expect(result.report.matchedRecords).toBe(1);
@@ -531,25 +493,14 @@ describe('ReconciliationService (TDD — Hard Case #7 & Settlement Ingestion)', 
       'PAY-UNK-PAID,EC-LATE-701,200.00,PAID',
     ].join('\n');
 
-    const result = (await harness.service.ingestAndReconcile({
+    const result = await harness.service.ingestAndReconcile({
       billerId: '10',
       fileName: 'electroco-unknown.csv',
       fileChecksum: sha256(csvContent),
       businessDate: '2026-12-12',
       storageKey: 'settlements/electroco/unknown.csv',
       csvContent,
-    } as never)) as {
-      report: {
-        totalRecords: number;
-        matchedRecords: number;
-        discrepancyRecords: number;
-      };
-      entries: Array<{
-        paymentId: bigint | null;
-        matchResult: ReconciliationMatchResult;
-        resolutionAction: string | null;
-      }>;
-    };
+    });
 
     expect(
       harness.paymentsServiceMock.resolvePaymentFromReconciliation,
@@ -606,12 +557,8 @@ describe('ReconciliationService (TDD — Hard Case #7 & Settlement Ingestion)', 
       csvContent,
     };
 
-    const first = (await harness.service.ingestAndReconcile(
-      dto as never,
-    )) as { idempotentReplay: boolean; report: { id: bigint } };
-    const second = (await harness.service.ingestAndReconcile(
-      dto as never,
-    )) as { idempotentReplay: boolean; report: { id: bigint } };
+    const first = await harness.service.ingestAndReconcile(dto);
+    const second = await harness.service.ingestAndReconcile(dto);
 
     expect(first.idempotentReplay).toBe(false);
     expect(second.idempotentReplay).toBe(true);
@@ -636,7 +583,7 @@ describe('ReconciliationService (TDD — Hard Case #7 & Settlement Ingestion)', 
         businessDate: '2026-12-12',
         storageKey: 'settlements/electroco/bad.csv',
         csvContent: invalidCsv,
-      } as never),
+      }),
     ).rejects.toMatchObject({
       code: DomainErrorCode.VALIDATION_ERROR,
       status: HttpStatus.BAD_REQUEST,
@@ -676,26 +623,14 @@ describe('ReconciliationService (TDD — Hard Case #7 & Settlement Ingestion)', 
       'PAY-902,EC-902,75.00,MYSTERY_STATUS',
     ].join('\n');
 
-    const result = (await harness.service.ingestAndReconcile({
+    const result = await harness.service.ingestAndReconcile({
       billerId: '10',
       fileName: 'electroco-edge.csv',
       fileChecksum: sha256(csvContent),
       businessDate: '2026-12-12',
       storageKey: 'settlements/electroco/edge.csv',
       csvContent,
-    } as never)) as {
-      report: {
-        totalRecords: number;
-        matchedRecords: number;
-        discrepancyRecords: number;
-      };
-      entries: Array<{
-        paymentId: bigint | null;
-        billerTransactionRef: string;
-        matchResult: ReconciliationMatchResult;
-        resolutionAction: string | null;
-      }>;
-    };
+    });
 
     expect(result.report.totalRecords).toBe(4);
     expect(result.report.matchedRecords).toBe(1);
@@ -747,7 +682,7 @@ describe('ReconciliationService (TDD — Hard Case #7 & Settlement Ingestion)', 
       businessDate: '2026-12-12',
       storageKey: 'settlements/electroco/date.csv',
       csvContent,
-    } as never);
+    });
 
     const reportsForDay = await harness.service.getReportByDate(
       new Date('2026-12-12T00:00:00.000Z'),
