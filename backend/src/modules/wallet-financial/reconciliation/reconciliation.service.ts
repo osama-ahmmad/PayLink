@@ -1,8 +1,12 @@
-import { createHash } from 'node:crypto';
-import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import {
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import {
   ActorType,
-  BillerProtocol,
   NotificationChannel,
   OutboxEventStatus,
   PaymentStatus,
@@ -18,21 +22,13 @@ import {
 import type { AuthenticatedUser } from '../../../common/types/authenticated-user.interface.js';
 import {
   buildPaginatedResult,
-  DECIMAL_AMOUNT_PATTERN,
-  type DecimalAmountString,
   type PaginatedResult,
 } from '../../../common/types/shared-contracts.interface.js';
-import {
-  sumMoneyAmounts,
-  toMoneyString,
-} from '../../../common/utils/serialization.util.js';
+import { toMoneyString } from '../../../common/utils/serialization.util.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import { BillersService } from '../../biller-management/billers/billers.service.js';
-import {
-  PaymentsService,
-  type ReconciliationPaymentSnapshot,
-} from '../../payment-processing/payments/payments.service.js';
+import { PaymentsService } from '../../payment-processing/payments/payments.service.js';
 import { AuditService } from '../../supporting/audit/audit.service.js';
 import { NotificationsService } from '../../supporting/notifications/notifications.service.js';
 import {
@@ -48,87 +44,40 @@ import type {
   ReconciliationEntryResponseDto,
   ReconciliationReportDetailResponseDto,
   ReconciliationReportResponseDto,
-  ReconciliationReportSummaryJson,
   SettlementFileResponseDto,
   UpdateReconciliationReportStatusDto,
 } from './dto/reconciliation.dto.js';
-
-const MAX_SETTLEMENT_BYTES = 5 * 1024 * 1024;
-const MAX_SETTLEMENT_ROWS = 50_000;
-const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/i;
-const ALLOWED_FILE_NAME_PATTERN = /^[A-Za-z0-9._-]{1,255}$/;
-const ALLOWED_FILE_EXT_PATTERN = /\.(csv|txt)$/i;
-
-const PAID_PROVIDER_STATUSES = new Set([
-  'PAID',
-  'SUCCESS',
-  'COMPLETED',
-  'CONFIRMED_PAID',
-  'SETTLED',
-  'PAYMENT_SUCCESS',
-  'PAYMENT_COMPLETED',
-]);
-
-const FAILED_PROVIDER_STATUSES = new Set([
-  'FAILED',
-  'FAILURE',
-  'REJECTED',
-  'REFUSED',
-  'NOT_FOUND',
-  'VOIDED',
-  'PAYMENT_FAILED',
-  'PAYMENT_REJECTED',
-]);
-
-const REVERSED_PROVIDER_STATUSES = new Set([
-  'REVERSED',
-  'CANCELLED',
-  'CANCELED',
-  'CHARGEBACK',
-]);
-
-const DISCREPANCY_MATCH_RESULTS: readonly ReconciliationMatchResult[] = [
-  ReconciliationMatchResult.CRITICAL_DISCREPANCY,
-  ReconciliationMatchResult.AMOUNT_MISMATCH,
-  ReconciliationMatchResult.MISSING_IN_BILLER,
-];
-
-const MATCHED_RESULTS = new Set<ReconciliationMatchResult>([
-  ReconciliationMatchResult.RECONCILED,
-  ReconciliationMatchResult.RECONCILED_LATE,
-  ReconciliationMatchResult.RECONCILED_REFUNDED,
-]);
-
-interface ParsedSettlementRow {
-  readonly rowNumber: number;
-  readonly paymentReference: string | null;
-  readonly billerTransactionRef: string;
-  readonly billReference: string | null;
-  readonly amount: DecimalAmountString;
-  readonly rawBillerStatus: string;
-  readonly normalizedStatus: 'PAID' | 'FAILED' | 'REVERSED' | 'UNKNOWN_STATUS';
-}
-
-interface PendingEntryRecord {
-  readonly paymentId: bigint | null;
-  readonly billerTransactionRef: string;
-  readonly billerStatus: string;
-  readonly internalStatus: PaymentStatus | null;
-  readonly billerAmount: DecimalAmountString;
-  readonly internalAmount: DecimalAmountString | null;
-  readonly matchResult: ReconciliationMatchResult;
-  readonly resolutionAction: string | null;
-  readonly category:
-    | 'reconciled'
-    | 'reconciledLate'
-    | 'reconciledRefunded'
-    | 'criticalDiscrepancies'
-    | 'amountMismatches'
-    | 'missingInBiller'
-    | 'duplicateRows'
-    | 'unexpectedRecords'
-    | 'unknownStatusRows';
-}
+import {
+  buildPaymentLookupIndex,
+  buildReconciliationSummary,
+  classifyMatchedSettlementRecord,
+  classifyMissingInternalPayments,
+  DISCREPANCY_MATCH_RESULTS,
+  matchSettlementRecordToPayment,
+  normalizeMatchingKey,
+  type ClassifiedReconciliationEntry,
+} from './engine/reconciliation-matcher.util.js';
+import { OutboxOnlyReconciliationEventPublisher } from './events/outbox-reconciliation-event.publisher.js';
+import {
+  SETTLEMENT_FILE_STORAGE,
+  type SettlementFileStoragePort,
+} from './interfaces/reconciliation-contracts.interface.js';
+import {
+  RECONCILIATION_EVENT_PUBLISHER,
+  RECONCILIATION_EVENT_TYPES,
+  type ReconciliationDiscrepancyDetectedEvent,
+  type ReconciliationEventPublisher,
+  type ReconciliationReportGeneratedEvent,
+} from './interfaces/reconciliation-events.interface.js';
+import {
+  NetCoSettlementParser,
+  parseStrictUtcCalendarDate,
+  resolveAndVerifyFileChecksum,
+  SettlementParserRegistry,
+  StandardBillerSettlementCsvParser,
+  validateSafeSettlementMetadata,
+} from './parsers/settlement-csv.parser.js';
+import { LocalSettlementFileStorage } from './storage/local-settlement-file.storage.js';
 
 function isUniqueConstraintError(error: unknown): boolean {
   return (
@@ -136,261 +85,6 @@ function isUniqueConstraintError(error: unknown): boolean {
     error !== null &&
     (error as { code?: unknown }).code === 'P2002'
   );
-}
-
-function parseUtcDateOrThrow(rawDate: string, fieldName: string): Date {
-  const datePart = rawDate.trim().slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
-    throw new DomainException(
-      DomainErrorCode.VALIDATION_ERROR,
-      `${fieldName} must be a valid UTC calendar date in YYYY-MM-DD format`,
-      HttpStatus.BAD_REQUEST,
-    );
-  }
-  const parsed = new Date(`${datePart}T00:00:00.000Z`);
-  if (
-    Number.isNaN(parsed.getTime()) ||
-    parsed.toISOString().slice(0, 10) !== datePart
-  ) {
-    throw new DomainException(
-      DomainErrorCode.VALIDATION_ERROR,
-      `${fieldName} "${rawDate}" is not a valid calendar date`,
-      HttpStatus.BAD_REQUEST,
-    );
-  }
-  return parsed;
-}
-
-function validateSafeMetadata(fileName: string, storageKey: string): void {
-  const trimmedName = fileName.trim();
-  if (
-    !trimmedName ||
-    trimmedName.includes('..') ||
-    trimmedName.includes('/') ||
-    trimmedName.includes('\\') ||
-    !ALLOWED_FILE_NAME_PATTERN.test(trimmedName) ||
-    !ALLOWED_FILE_EXT_PATTERN.test(trimmedName)
-  ) {
-    throw new DomainException(
-      DomainErrorCode.VALIDATION_ERROR,
-      'fileName must be a safe .csv or .txt filename without path separators or traversal sequences',
-      HttpStatus.BAD_REQUEST,
-    );
-  }
-
-  const trimmedKey = storageKey.trim();
-  if (
-    !trimmedKey ||
-    trimmedKey.includes('..') ||
-    trimmedKey.includes('\0') ||
-    trimmedKey.startsWith('/') ||
-    trimmedKey.startsWith('\\') ||
-    /^[A-Za-z]:/.test(trimmedKey) ||
-    /[\r\n\t]/.test(trimmedKey)
-  ) {
-    throw new DomainException(
-      DomainErrorCode.VALIDATION_ERROR,
-      'storageKey contains unsafe path traversal or invalid characters',
-      HttpStatus.BAD_REQUEST,
-    );
-  }
-}
-
-function parseCsvLine(line: string): string[] {
-  const cells: string[] = [];
-  let current = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (i + 1 < line.length && line[i + 1] === '"') {
-          current += '"';
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        current += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      cells.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
-    }
-  }
-
-  if (inQuotes) {
-    throw new DomainException(
-      DomainErrorCode.VALIDATION_ERROR,
-      'Malformed CSV line: unterminated quoted field',
-      HttpStatus.BAD_REQUEST,
-    );
-  }
-
-  cells.push(current.trim());
-  return cells;
-}
-
-function parseSettlementCsv(csvContent: string): ParsedSettlementRow[] {
-  const byteSize = Buffer.byteLength(csvContent, 'utf8');
-  if (byteSize === 0 || byteSize > MAX_SETTLEMENT_BYTES) {
-    throw new DomainException(
-      DomainErrorCode.VALIDATION_ERROR,
-      `Settlement file content must be between 1 byte and ${MAX_SETTLEMENT_BYTES} bytes`,
-      HttpStatus.BAD_REQUEST,
-    );
-  }
-
-  const normalizedContent = csvContent.replace(/^\uFEFF/, '');
-  const lines = normalizedContent
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-
-  if (lines.length < 2) {
-    throw new DomainException(
-      DomainErrorCode.VALIDATION_ERROR,
-      'Settlement CSV must include a header row and at least one data row',
-      HttpStatus.BAD_REQUEST,
-    );
-  }
-
-  if (lines.length - 1 > MAX_SETTLEMENT_ROWS) {
-    throw new DomainException(
-      DomainErrorCode.VALIDATION_ERROR,
-      `Settlement CSV exceeds maximum allowed row count (${MAX_SETTLEMENT_ROWS})`,
-      HttpStatus.BAD_REQUEST,
-    );
-  }
-
-  const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
-  const headerIndex = new Map<string, number>();
-  headers.forEach((header, idx) => {
-    if (!headerIndex.has(header)) {
-      headerIndex.set(header, idx);
-    }
-  });
-
-  const findCol = (...candidates: string[]): number => {
-    for (const candidate of candidates) {
-      const idx = headerIndex.get(candidate);
-      if (idx !== undefined) {
-        return idx;
-      }
-    }
-    return -1;
-  };
-
-  const paymentRefIdx = findCol('payment_reference', 'payment_ref');
-  const externalRefIdx = findCol(
-    'external_transaction_reference',
-    'external_ref',
-    'biller_transaction_ref',
-  );
-  const billRefIdx = findCol('bill_reference', 'bill_ref');
-  const amountIdx = findCol('amount', 'bill_amount');
-  const statusIdx = findCol('status', 'biller_status');
-  const currencyIdx = findCol('currency');
-
-  if (
-    (paymentRefIdx === -1 && externalRefIdx === -1) ||
-    amountIdx === -1 ||
-    statusIdx === -1
-  ) {
-    throw new DomainException(
-      DomainErrorCode.VALIDATION_ERROR,
-      'Settlement CSV header must contain a reference column (payment_reference or external_transaction_reference), amount (or bill_amount), and status (or biller_status)',
-      HttpStatus.BAD_REQUEST,
-    );
-  }
-
-  const rows: ParsedSettlementRow[] = [];
-  for (let lineIdx = 1; lineIdx < lines.length; lineIdx++) {
-    const cells = parseCsvLine(lines[lineIdx]);
-    if (cells.length < headers.length) {
-      throw new DomainException(
-        DomainErrorCode.VALIDATION_ERROR,
-        `Malformed CSV row at line ${lineIdx + 1}: expected ${headers.length} columns but received ${cells.length}`,
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    const paymentRefRaw = paymentRefIdx >= 0 ? cells[paymentRefIdx] : '';
-    const externalRefRaw = externalRefIdx >= 0 ? cells[externalRefIdx] : '';
-    const billRefRaw = billRefIdx >= 0 ? cells[billRefIdx] : '';
-    const amountRaw = cells[amountIdx] ?? '';
-    const statusRaw = cells[statusIdx] ?? '';
-    const currencyRaw = currencyIdx >= 0 ? cells[currencyIdx] : 'EGP';
-
-    if (!paymentRefRaw && !externalRefRaw) {
-      throw new DomainException(
-        DomainErrorCode.VALIDATION_ERROR,
-        `Missing payment/biller transaction reference at line ${lineIdx + 1}`,
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    if (!DECIMAL_AMOUNT_PATTERN.test(amountRaw)) {
-      throw new DomainException(
-        DomainErrorCode.VALIDATION_ERROR,
-        `Invalid decimal amount "${amountRaw}" at line ${lineIdx + 1}`,
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    const decimalAmount = new Prisma.Decimal(amountRaw);
-    if (decimalAmount.lte(0)) {
-      throw new DomainException(
-        DomainErrorCode.VALIDATION_ERROR,
-        `Settlement amount must be greater than 0.00 EGP at line ${lineIdx + 1}`,
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    if (currencyRaw && currencyRaw.toUpperCase() !== 'EGP') {
-      throw new DomainException(
-        DomainErrorCode.VALIDATION_ERROR,
-        `Unsupported settlement currency "${currencyRaw}" at line ${lineIdx + 1}; PayLink operates strictly in EGP`,
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    if (!statusRaw) {
-      throw new DomainException(
-        DomainErrorCode.VALIDATION_ERROR,
-        `Missing biller status at line ${lineIdx + 1}`,
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    const upperStatus = statusRaw.toUpperCase();
-    let normalizedStatus: ParsedSettlementRow['normalizedStatus'] =
-      'UNKNOWN_STATUS';
-    if (PAID_PROVIDER_STATUSES.has(upperStatus)) {
-      normalizedStatus = 'PAID';
-    } else if (FAILED_PROVIDER_STATUSES.has(upperStatus)) {
-      normalizedStatus = 'FAILED';
-    } else if (REVERSED_PROVIDER_STATUSES.has(upperStatus)) {
-      normalizedStatus = 'REVERSED';
-    }
-
-    rows.push({
-      rowNumber: lineIdx + 1,
-      paymentReference: paymentRefRaw || null,
-      billerTransactionRef: externalRefRaw || paymentRefRaw,
-      billReference: billRefRaw || null,
-      amount: toMoneyString(decimalAmount),
-      rawBillerStatus: upperStatus,
-      normalizedStatus,
-    });
-  }
-
-  return rows;
 }
 
 function mapSettlementFileToDto(row: {
@@ -499,15 +193,19 @@ function mapActor(actor?: AuthenticatedUser): {
 }
 
 /**
- * Settlement & daily reconciliation domain service (FR-26, US-27, UC-07, Hard Case #7).
+ * Settlement & daily reconciliation orchestrator (FR-26, US-27, UC-07, Hard Case #7).
  *
  * Owns: `settlement_files`, `reconciliation_reports`, `reconciliation_entries`.
- * Never directly reads/updates `payments` or bypasses `PaymentStateMachine`;
- * all payment lookups and eligible state resolutions flow through `PaymentsService`.
+ * Delegates provider parsing to `SettlementParserRegistry`, matching and
+ * classification to pure engine utilities, file reading to `SettlementFileStoragePort`,
+ * and all payment reads/resolutions to `PaymentsService` public contracts.
  */
 @Injectable()
 export class ReconciliationService {
   private readonly logger = new Logger(ReconciliationService.name);
+  private readonly parserRegistry: SettlementParserRegistry;
+  private readonly fileStorage: SettlementFileStoragePort;
+  private readonly eventPublisher: ReconciliationEventPublisher;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -515,7 +213,24 @@ export class ReconciliationService {
     private readonly paymentsService: PaymentsService,
     private readonly auditService: AuditService,
     private readonly notificationsService: NotificationsService,
-  ) {}
+    @Optional() parserRegistry?: SettlementParserRegistry,
+    @Optional()
+    @Inject(SETTLEMENT_FILE_STORAGE)
+    fileStorage?: SettlementFileStoragePort,
+    @Optional()
+    @Inject(RECONCILIATION_EVENT_PUBLISHER)
+    eventPublisher?: ReconciliationEventPublisher,
+  ) {
+    this.parserRegistry =
+      parserRegistry ??
+      new SettlementParserRegistry(
+        new NetCoSettlementParser(),
+        new StandardBillerSettlementCsvParser(),
+      );
+    this.fileStorage = fileStorage ?? new LocalSettlementFileStorage();
+    this.eventPublisher =
+      eventPublisher ?? new OutboxOnlyReconciliationEventPublisher();
+  }
 
   async ingestAndReconcile(
     dto: IngestSettlementFileDto,
@@ -523,37 +238,34 @@ export class ReconciliationService {
     ipAddress?: string | null,
   ): Promise<IngestSettlementFileResultDto> {
     const billerId = BigInt(dto.billerId);
-    const businessDate = parseUtcDateOrThrow(dto.businessDate, 'businessDate');
-    validateSafeMetadata(dto.fileName, dto.storageKey);
+    const businessDate = parseStrictUtcCalendarDate(
+      dto.businessDate,
+      'businessDate',
+    );
+    const { fileName, storageKey } = validateSafeSettlementMetadata(
+      dto.fileName,
+      dto.storageKey,
+    );
 
-    if (typeof dto.csvContent !== 'string' || dto.csvContent.trim().length === 0) {
+    const rawContent =
+      dto.csvContent !== undefined
+        ? dto.csvContent
+        : await this.fileStorage.readSettlementFile(storageKey);
+
+    if (typeof rawContent !== 'string' || rawContent.trim().length === 0) {
       throw new DomainException(
         DomainErrorCode.VALIDATION_ERROR,
-        'csvContent is required to ingest a settlement file',
+        'Settlement file content must not be empty',
         HttpStatus.BAD_REQUEST,
       );
     }
 
-    const computedDigest = createHash('sha256')
-      .update(dto.csvContent, 'utf8')
-      .digest('hex');
-    const fileChecksum = dto.fileChecksum?.trim() || computedDigest;
+    const fileChecksum = resolveAndVerifyFileChecksum(
+      rawContent,
+      dto.fileChecksum,
+    );
 
-    if (
-      SHA256_HEX_PATTERN.test(fileChecksum) &&
-      fileChecksum.toLowerCase() !== computedDigest
-    ) {
-      throw new DomainException(
-        DomainErrorCode.VALIDATION_ERROR,
-        'fileChecksum does not match SHA-256 digest of settlement file content',
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    // 1. Validate & parse entire settlement CSV BEFORE touching database or payment state
-    const parsedRows = parseSettlementCsv(dto.csvContent);
-
-    // 2. Verify biller exists via BillersService public contract
+    // 1. Resolve biller via BillersService public contract
     const biller = await this.billersService.findById(billerId);
     if (!biller) {
       throw new DomainException(
@@ -563,94 +275,96 @@ export class ReconciliationService {
       );
     }
 
-    // 3. Duplicate-file protection using unique file_checksum
-    const existing = await this.findExistingByChecksum(fileChecksum);
-    if (existing) {
-      return this.handleExistingSettlementFile(existing, billerId);
-    }
+    // 2. Parse & validate ENTIRE file at the provider boundary BEFORE touching DB or payments
+    const parser = this.parserRegistry.resolveParser({
+      billerCode: biller.code,
+      protocol: biller.protocol,
+    });
+    const parsedRecords = parser.parse(rawContent);
 
+    // 3. Duplicate-file protection via unique settlement_files.file_checksum
+    const existing = await this.findExistingByChecksum(fileChecksum);
     let settlementFileId: bigint;
-    try {
-      const claimed = await this.prisma.settlementFile.create({
+
+    if (existing) {
+      const replay = this.tryBuildReplayOrThrow(existing, billerId);
+      if (replay) {
+        return replay;
+      }
+      // Retry path for a previously FAILED settlement file that never produced a report
+      const reclaimed = await this.prisma.settlementFile.update({
+        where: { id: existing.id },
         data: {
-          billerId,
-          fileName: dto.fileName.trim(),
-          fileChecksum,
+          fileName,
+          storageKey,
           businessDate,
-          storageKey: dto.storageKey.trim(),
           status: SettlementFileStatus.PROCESSING,
-          recordCount: parsedRows.length,
+          recordCount: parsedRecords.length,
         },
       });
-      settlementFileId = claimed.id;
-    } catch (error) {
-      if (isUniqueConstraintError(error)) {
-        const concurrent = await this.findExistingByChecksum(fileChecksum);
-        if (concurrent) {
-          return this.handleExistingSettlementFile(concurrent, billerId);
+      settlementFileId = reclaimed.id;
+    } else {
+      try {
+        const claimed = await this.prisma.settlementFile.create({
+          data: {
+            billerId,
+            fileName,
+            fileChecksum,
+            businessDate,
+            storageKey,
+            status: SettlementFileStatus.PROCESSING,
+            recordCount: parsedRecords.length,
+          },
+        });
+        settlementFileId = claimed.id;
+      } catch (error) {
+        if (isUniqueConstraintError(error)) {
+          const concurrent = await this.findExistingByChecksum(fileChecksum);
+          if (concurrent) {
+            const replay = this.tryBuildReplayOrThrow(concurrent, billerId);
+            if (replay) {
+              return replay;
+            }
+          }
         }
+        throw error;
       }
-      throw error;
     }
 
     try {
-      // 4. Load biller's payments through PaymentsService public contract
+      // 4. Load biller-scoped payments through PaymentsService public contract
       const candidatePayments =
         await this.paymentsService.findPaymentsForReconciliation({
           billerId,
           businessDate,
-          paymentReferences: parsedRows
+          paymentReferences: parsedRecords
             .map((r) => r.paymentReference)
             .filter((ref): ref is string => ref !== null),
-          externalTransactionReferences: parsedRows.map(
+          externalTransactionReferences: parsedRecords.map(
             (r) => r.billerTransactionRef,
           ),
         });
 
-      const byPaymentRef = new Map<string, ReconciliationPaymentSnapshot>();
-      const byExternalRef = new Map<string, ReconciliationPaymentSnapshot[]>();
-      for (const payment of candidatePayments) {
-        byPaymentRef.set(payment.paymentReference.trim(), payment);
-        if (payment.externalTransactionReference) {
-          const key = payment.externalTransactionReference.trim();
-          const list = byExternalRef.get(key) ?? [];
-          list.push(payment);
-          byExternalRef.set(key, list);
-        }
-      }
-
-      const pendingEntries: PendingEntryRecord[] = [];
+      const paymentIndex = buildPaymentLookupIndex(candidatePayments);
+      const classifiedEntries: ClassifiedReconciliationEntry[] = [];
       const seenRowKeys = new Set<string>();
       const matchedPaymentIds = new Set<bigint>();
 
-      for (const row of parsedRows) {
-        const dedupeKey = (
-          row.paymentReference ?? row.billerTransactionRef
-        ).trim();
-
-        let matchedPayment: ReconciliationPaymentSnapshot | undefined;
-        let ambiguousExternalRef = false;
-        if (row.paymentReference) {
-          matchedPayment = byPaymentRef.get(row.paymentReference.trim());
-        }
-        if (!matchedPayment) {
-          const extMatches =
-            byExternalRef.get(row.billerTransactionRef.trim()) ?? [];
-          if (extMatches.length === 1) {
-            matchedPayment = extMatches[0];
-          } else if (extMatches.length > 1) {
-            ambiguousExternalRef = true;
-          }
-        }
+      for (const record of parsedRecords) {
+        const dedupeKey = normalizeMatchingKey(
+          record.paymentReference ?? record.billerTransactionRef,
+        );
+        const { payment, ambiguousExternalRef } =
+          matchSettlementRecordToPayment(record, paymentIndex);
 
         if (seenRowKeys.has(dedupeKey)) {
-          pendingEntries.push({
-            paymentId: matchedPayment?.id ?? null,
-            billerTransactionRef: row.billerTransactionRef,
-            billerStatus: row.rawBillerStatus,
-            internalStatus: matchedPayment?.status ?? null,
-            billerAmount: row.amount,
-            internalAmount: matchedPayment?.billAmount ?? null,
+          classifiedEntries.push({
+            paymentId: payment?.id ?? null,
+            billerTransactionRef: record.billerTransactionRef,
+            billerStatus: record.rawBillerStatus,
+            internalStatus: payment?.status ?? null,
+            billerAmount: record.amount,
+            internalAmount: payment?.billAmount ?? null,
             matchResult: ReconciliationMatchResult.CRITICAL_DISCREPANCY,
             resolutionAction: 'SUPPORT_REVIEW_DUPLICATE_SETTLEMENT_ROW',
             category: 'duplicateRows',
@@ -660,12 +374,12 @@ export class ReconciliationService {
         seenRowKeys.add(dedupeKey);
 
         if (ambiguousExternalRef) {
-          pendingEntries.push({
+          classifiedEntries.push({
             paymentId: null,
-            billerTransactionRef: row.billerTransactionRef,
-            billerStatus: row.rawBillerStatus,
+            billerTransactionRef: record.billerTransactionRef,
+            billerStatus: record.rawBillerStatus,
             internalStatus: null,
-            billerAmount: row.amount,
+            billerAmount: record.amount,
             internalAmount: null,
             matchResult: ReconciliationMatchResult.CRITICAL_DISCREPANCY,
             resolutionAction: 'SUPPORT_REVIEW_AMBIGUOUS_EXTERNAL_REFERENCE',
@@ -674,13 +388,13 @@ export class ReconciliationService {
           continue;
         }
 
-        if (!matchedPayment) {
-          pendingEntries.push({
+        if (!payment) {
+          classifiedEntries.push({
             paymentId: null,
-            billerTransactionRef: row.billerTransactionRef,
-            billerStatus: row.rawBillerStatus,
+            billerTransactionRef: record.billerTransactionRef,
+            billerStatus: record.rawBillerStatus,
             internalStatus: null,
-            billerAmount: row.amount,
+            billerAmount: record.amount,
             internalAmount: null,
             matchResult: ReconciliationMatchResult.CRITICAL_DISCREPANCY,
             resolutionAction: 'SUPPORT_REVIEW_UNEXPECTED_SETTLEMENT_RECORD',
@@ -689,135 +403,71 @@ export class ReconciliationService {
           continue;
         }
 
-        matchedPaymentIds.add(matchedPayment.id);
-
-        if (row.normalizedStatus === 'UNKNOWN_STATUS') {
-          pendingEntries.push({
-            paymentId: matchedPayment.id,
-            billerTransactionRef: row.billerTransactionRef,
-            billerStatus: row.rawBillerStatus,
-            internalStatus: matchedPayment.status,
-            billerAmount: row.amount,
-            internalAmount: matchedPayment.billAmount,
-            matchResult: ReconciliationMatchResult.CRITICAL_DISCREPANCY,
-            resolutionAction: 'SUPPORT_REVIEW_UNKNOWN_BILLER_STATUS',
-            category: 'unknownStatusRows',
-          });
-          continue;
-        }
-
-        const amountsEqual = new Prisma.Decimal(row.amount).eq(
-          matchedPayment.billAmount,
+        matchedPaymentIds.add(payment.id);
+        const classification = classifyMatchedSettlementRecord(
+          record,
+          payment,
+          biller.protocol,
         );
 
-        const classified = await this.classifyAndResolveMatchedRow({
-          row,
-          payment: matchedPayment,
-          amountsEqual,
-          billerProtocol: biller.protocol,
-          actor,
-          ipAddress,
-        });
-        pendingEntries.push(classified);
-      }
-
-      // 5. Detect internal COMPLETED / UNKNOWN / BATCH SENT_TO_BILLER payments missing in settlement file
-      // SAFETY INVARIANT: Never automatically refund UNKNOWN merely because no settlement record arrived.
-      for (const payment of candidatePayments) {
-        if (matchedPaymentIds.has(payment.id)) {
-          continue;
+        if (classification.resolutionDirective) {
+          try {
+            await this.paymentsService.resolvePaymentFromReconciliation({
+              ...classification.resolutionDirective,
+              actor,
+              ipAddress,
+            });
+            classifiedEntries.push(classification.entry);
+          } catch (resolutionError) {
+            this.logger.error(
+              `Failed resolving Payment#${payment.id.toString()} via PaymentsService during reconciliation: ${resolutionError instanceof Error ? resolutionError.message : 'unknown error'}`,
+            );
+            classifiedEntries.push({
+              ...classification.entry,
+              matchResult: ReconciliationMatchResult.CRITICAL_DISCREPANCY,
+              resolutionAction:
+                classification.resolutionDirective.outcome === 'PAID'
+                  ? 'SUPPORT_REVIEW_LATE_SETTLEMENT_RESOLUTION_FAILED'
+                  : 'SUPPORT_REVIEW_REFUND_RESOLUTION_FAILED',
+              category: 'criticalDiscrepancies',
+            });
+          }
+        } else {
+          classifiedEntries.push(classification.entry);
         }
-        const isExpectedInSettlement =
-          payment.status === PaymentStatus.COMPLETED ||
-          payment.status === PaymentStatus.UNKNOWN ||
-          (payment.status === PaymentStatus.SENT_TO_BILLER &&
-            biller.protocol === BillerProtocol.BATCH_CSV);
+      }
 
-        if (!isExpectedInSettlement) {
-          continue;
-        }
+      // 5. Flag internal COMPLETED / UNKNOWN / BATCH SENT_TO_BILLER payments omitted from file
+      //    (Safety: never auto-refund UNKNOWN solely because settlement has not arrived)
+      classifiedEntries.push(
+        ...classifyMissingInternalPayments(
+          candidatePayments,
+          matchedPaymentIds,
+          biller.protocol,
+        ),
+      );
 
-        pendingEntries.push({
-          paymentId: payment.id,
-          billerTransactionRef:
-            payment.externalTransactionReference ?? payment.paymentReference,
-          billerStatus: 'MISSING_IN_SETTLEMENT_FILE',
-          internalStatus: payment.status,
-          billerAmount: '0.00',
-          internalAmount: payment.billAmount,
-          matchResult: ReconciliationMatchResult.MISSING_IN_BILLER,
-          resolutionAction:
-            payment.status === PaymentStatus.UNKNOWN
-              ? 'AWAITING_BILLER_CONFIRMATION_NO_AUTO_REFUND'
-              : 'SUPPORT_REVIEW_MISSING_IN_SETTLEMENT',
-          category: 'missingInBiller',
+      // 6. Compute exact-decimal totals & breakdown summary
+      const { totalRecords, matchedRecords, discrepancyRecords, summaryJson } =
+        buildReconciliationSummary(classifiedEntries, {
+          billerId: biller.id,
+          billerCode: biller.code,
+          businessDate,
+          fileName,
+          fileChecksum,
         });
-      }
-
-      // 6. Compute exact Decimal totals and breakdown counts
-      const matchedRecords = pendingEntries.filter((entry) =>
-        MATCHED_RESULTS.has(entry.matchResult),
-      ).length;
-      const discrepancyRecords = pendingEntries.length - matchedRecords;
-
-      const breakdown = {
-        reconciled: 0,
-        reconciledLate: 0,
-        reconciledRefunded: 0,
-        criticalDiscrepancies: 0,
-        amountMismatches: 0,
-        missingInBiller: 0,
-        duplicateRows: 0,
-        unexpectedRecords: 0,
-        unknownStatusRows: 0,
-      };
-      for (const entry of pendingEntries) {
-        breakdown[entry.category] += 1;
-      }
-
-      const totalBillerAmount =
-        pendingEntries.length > 0
-          ? sumMoneyAmounts(...pendingEntries.map((e) => e.billerAmount))
-          : '0.00';
-      const matchedEntries = pendingEntries.filter((e) =>
-        MATCHED_RESULTS.has(e.matchResult),
-      );
-      const discrepancyEntries = pendingEntries.filter(
-        (e) => !MATCHED_RESULTS.has(e.matchResult),
-      );
-      const totalMatchedAmount =
-        matchedEntries.length > 0
-          ? sumMoneyAmounts(...matchedEntries.map((e) => e.billerAmount))
-          : '0.00';
-      const totalDiscrepancyBillerAmount =
-        discrepancyEntries.length > 0
-          ? sumMoneyAmounts(...discrepancyEntries.map((e) => e.billerAmount))
-          : '0.00';
-
-      const summaryJson: ReconciliationReportSummaryJson = {
-        currency: 'EGP',
-        billerId: biller.id.toString(),
-        billerCode: biller.code,
-        businessDate: businessDate.toISOString().slice(0, 10),
-        fileName: dto.fileName.trim(),
-        fileChecksum,
-        totalBillerAmount,
-        totalMatchedAmount,
-        totalDiscrepancyBillerAmount,
-        breakdown,
-      };
 
       const { actorType, actorUserId } = mapActor(actor);
 
-      // 7. Persist SettlementFile (PROCESSED), ReconciliationReport, all ReconciliationEntries,
-      //    immutable AuditLogs, and transactional OutboxEvents in ONE atomic transaction
+      // 7. Commit SettlementFile (PROCESSED), ReconciliationReport, all Entries,
+      //    immutable AuditLogs, and transactional OutboxEvents atomically
       const persisted = await this.prisma.runInTransaction(async (tx) => {
         const processedAt = new Date();
         const updatedFile = await tx.settlementFile.update({
           where: { id: settlementFileId },
           data: {
             status: SettlementFileStatus.PROCESSED,
-            recordCount: parsedRows.length,
+            recordCount: parsedRecords.length,
             processedAt,
           },
         });
@@ -826,7 +476,7 @@ export class ReconciliationService {
           data: {
             settlementFileId: updatedFile.id,
             reportDate: businessDate,
-            totalRecords: pendingEntries.length,
+            totalRecords,
             matchedRecords,
             discrepancyRecords,
             status: ReconciliationReportStatus.GENERATED,
@@ -835,9 +485,9 @@ export class ReconciliationService {
         });
 
         const createdEntries =
-          pendingEntries.length > 0
+          classifiedEntries.length > 0
             ? await tx.reconciliationEntry.createManyAndReturn({
-                data: pendingEntries.map((entry) => ({
+                data: classifiedEntries.map((entry) => ({
                   reconciliationReportId: report.id,
                   paymentId: entry.paymentId,
                   billerTransactionRef: entry.billerTransactionRef,
@@ -871,6 +521,7 @@ export class ReconciliationService {
               businessDate: summaryJson.businessDate,
               recordCount: updatedFile.recordCount,
               status: updatedFile.status,
+              parserName: parser.parserName,
             },
             rationale: `Ingested daily settlement file "${updatedFile.fileName}" for biller ${biller.code}`,
             ipAddress: ipAddress ?? null,
@@ -901,53 +552,73 @@ export class ReconciliationService {
           tx,
         );
 
+        const reportGeneratedEvent: ReconciliationReportGeneratedEvent = {
+          eventType: RECONCILIATION_EVENT_TYPES.REPORT_GENERATED,
+          reportId: report.id.toString(),
+          settlementFileId: updatedFile.id.toString(),
+          billerId: biller.id.toString(),
+          billerCode: biller.code,
+          reportDate: summaryJson.businessDate,
+          totalRecords: report.totalRecords,
+          matchedRecords: report.matchedRecords,
+          discrepancyRecords: report.discrepancyRecords,
+          status: report.status,
+        };
+
         await tx.outboxEvent.create({
           data: {
             aggregateType: 'ReconciliationReport',
             aggregateId: report.id,
-            eventType: 'reconciliation.report.generated',
-            payload: {
-              reportId: report.id.toString(),
-              settlementFileId: updatedFile.id.toString(),
-              billerId: biller.id.toString(),
-              billerCode: biller.code,
-              reportDate: summaryJson.businessDate,
-              totalRecords: report.totalRecords,
-              matchedRecords: report.matchedRecords,
-              discrepancyRecords: report.discrepancyRecords,
-              status: report.status,
-            } as Prisma.InputJsonValue,
+            eventType: reportGeneratedEvent.eventType,
+            payload: reportGeneratedEvent as unknown as Prisma.InputJsonValue,
             status: OutboxEventStatus.PENDING,
           },
         });
 
+        let discrepancyEvent: ReconciliationDiscrepancyDetectedEvent | null =
+          null;
         if (discrepancyRecords > 0) {
+          discrepancyEvent = {
+            eventType: RECONCILIATION_EVENT_TYPES.DISCREPANCY_DETECTED,
+            reportId: report.id.toString(),
+            billerId: biller.id.toString(),
+            billerCode: biller.code,
+            reportDate: summaryJson.businessDate,
+            discrepancyRecords,
+            criticalDiscrepancyCount:
+              summaryJson.breakdown.criticalDiscrepancies +
+              summaryJson.breakdown.duplicateRows +
+              summaryJson.breakdown.unexpectedRecords +
+              summaryJson.breakdown.unknownStatusRows,
+            amountMismatchCount: summaryJson.breakdown.amountMismatches,
+            missingInBillerCount: summaryJson.breakdown.missingInBiller,
+          };
+
           await tx.outboxEvent.create({
             data: {
               aggregateType: 'ReconciliationReport',
               aggregateId: report.id,
-              eventType: 'reconciliation.discrepancy.detected',
-              payload: {
-                reportId: report.id.toString(),
-                billerId: biller.id.toString(),
-                billerCode: biller.code,
-                reportDate: summaryJson.businessDate,
-                discrepancyRecords,
-                criticalDiscrepancyCount:
-                  breakdown.criticalDiscrepancies +
-                  breakdown.duplicateRows +
-                  breakdown.unexpectedRecords +
-                  breakdown.unknownStatusRows,
-                amountMismatchCount: breakdown.amountMismatches,
-                missingInBillerCount: breakdown.missingInBiller,
-              } as Prisma.InputJsonValue,
+              eventType: discrepancyEvent.eventType,
+              payload: discrepancyEvent as unknown as Prisma.InputJsonValue,
               status: OutboxEventStatus.PENDING,
             },
           });
         }
 
-        return { updatedFile, report, createdEntries };
+        return {
+          updatedFile,
+          report,
+          createdEntries,
+          reportGeneratedEvent,
+          discrepancyEvent,
+        };
       });
+
+      // 8. Best-effort post-commit broker publish & Support alert (never fails committed report)
+      await this.publishPostCommitEventSafely(persisted.reportGeneratedEvent);
+      if (persisted.discrepancyEvent) {
+        await this.publishPostCommitEventSafely(persisted.discrepancyEvent);
+      }
 
       if (discrepancyRecords > 0 && actor) {
         await enqueueFinancialNotification(this.notificationsService, {
@@ -965,7 +636,7 @@ export class ReconciliationService {
           ...persisted.report,
           settlementFile: persisted.updatedFile,
         }),
-        entries: persisted.createdEntries.map((e) => mapEntryToDto(e)),
+        entries: persisted.createdEntries.map((entry) => mapEntryToDto(entry)),
       };
     } catch (error) {
       try {
@@ -973,282 +644,27 @@ export class ReconciliationService {
           where: { id: settlementFileId },
           data: { status: SettlementFileStatus.FAILED },
         });
-      } catch (markFailedErr) {
+      } catch (markFailedError) {
         this.logger.error(
-          `Failed marking settlement_files#${settlementFileId.toString()} as FAILED: ${markFailedErr instanceof Error ? markFailedErr.message : 'unknown error'}`,
+          `Failed marking settlement_files#${settlementFileId.toString()} as FAILED: ${markFailedError instanceof Error ? markFailedError.message : 'unknown error'}`,
         );
       }
       throw error;
     }
   }
 
-  private async classifyAndResolveMatchedRow(params: {
-    row: ParsedSettlementRow;
-    payment: ReconciliationPaymentSnapshot;
-    amountsEqual: boolean;
-    billerProtocol: BillerProtocol;
-    actor?: AuthenticatedUser;
-    ipAddress?: string | null;
-  }): Promise<PendingEntryRecord> {
-    const { row, payment, amountsEqual, billerProtocol, actor, ipAddress } =
-      params;
-
-    if (row.normalizedStatus === 'PAID') {
-      if (payment.status === PaymentStatus.COMPLETED) {
-        if (!amountsEqual) {
-          return {
-            paymentId: payment.id,
-            billerTransactionRef: row.billerTransactionRef,
-            billerStatus: row.rawBillerStatus,
-            internalStatus: payment.status,
-            billerAmount: row.amount,
-            internalAmount: payment.billAmount,
-            matchResult: ReconciliationMatchResult.AMOUNT_MISMATCH,
-            resolutionAction: 'SUPPORT_REVIEW_AMOUNT_MISMATCH',
-            category: 'amountMismatches',
-          };
-        }
-        return {
-          paymentId: payment.id,
-          billerTransactionRef: row.billerTransactionRef,
-          billerStatus: row.rawBillerStatus,
-          internalStatus: payment.status,
-          billerAmount: row.amount,
-          internalAmount: payment.billAmount,
-          matchResult: ReconciliationMatchResult.RECONCILED,
-          resolutionAction: null,
-          category: 'reconciled',
-        };
-      }
-
-      // Hard Case #7: Settlement says PAID while PayLink says FAILED / REFUNDED / REJECTED
-      if (
-        payment.status === PaymentStatus.FAILED ||
-        payment.status === PaymentStatus.REFUNDED ||
-        payment.status === PaymentStatus.REJECTED
-      ) {
-        return {
-          paymentId: payment.id,
-          billerTransactionRef: row.billerTransactionRef,
-          billerStatus: row.rawBillerStatus,
-          internalStatus: payment.status,
-          billerAmount: row.amount,
-          internalAmount: payment.billAmount,
-          matchResult: ReconciliationMatchResult.CRITICAL_DISCREPANCY,
-          resolutionAction: amountsEqual
-            ? 'SUPPORT_REVIEW_PAID_VS_FAILED_MISMATCH'
-            : 'SUPPORT_REVIEW_PAID_VS_FAILED_AND_AMOUNT_MISMATCH',
-          category: 'criticalDiscrepancies',
-        };
-      }
-
-      // Eligible late settlement resolution: UNKNOWN (or BATCH_CSV SENT_TO_BILLER) -> COMPLETED
-      const canResolveToPaid =
-        payment.status === PaymentStatus.UNKNOWN ||
-        (payment.status === PaymentStatus.SENT_TO_BILLER &&
-          billerProtocol === BillerProtocol.BATCH_CSV);
-
-      if (canResolveToPaid) {
-        if (!amountsEqual) {
-          return {
-            paymentId: payment.id,
-            billerTransactionRef: row.billerTransactionRef,
-            billerStatus: row.rawBillerStatus,
-            internalStatus: payment.status,
-            billerAmount: row.amount,
-            internalAmount: payment.billAmount,
-            matchResult: ReconciliationMatchResult.AMOUNT_MISMATCH,
-            resolutionAction: 'SUPPORT_REVIEW_AMOUNT_MISMATCH_ON_PENDING_PAYMENT',
-            category: 'amountMismatches',
-          };
-        }
-
-        try {
-          await this.paymentsService.resolvePaymentFromReconciliation({
-            paymentId: payment.id,
-            outcome: 'PAID',
-            externalTransactionReference: row.billerTransactionRef,
-            reason: `Authoritative settlement file confirmed PAID (ref: ${row.billerTransactionRef})`,
-            actor,
-            ipAddress,
-          });
-          return {
-            paymentId: payment.id,
-            billerTransactionRef: row.billerTransactionRef,
-            billerStatus: row.rawBillerStatus,
-            internalStatus: payment.status,
-            billerAmount: row.amount,
-            internalAmount: payment.billAmount,
-            matchResult: ReconciliationMatchResult.RECONCILED_LATE,
-            resolutionAction: 'PAYMENT_SETTLED_VIA_RECONCILIATION',
-            category: 'reconciledLate',
-          };
-        } catch (error) {
-          this.logger.error(
-            `Failed resolving Payment#${payment.id.toString()} to COMPLETED during reconciliation: ${error instanceof Error ? error.message : 'unknown error'}`,
-          );
-          return {
-            paymentId: payment.id,
-            billerTransactionRef: row.billerTransactionRef,
-            billerStatus: row.rawBillerStatus,
-            internalStatus: payment.status,
-            billerAmount: row.amount,
-            internalAmount: payment.billAmount,
-            matchResult: ReconciliationMatchResult.CRITICAL_DISCREPANCY,
-            resolutionAction: 'SUPPORT_REVIEW_LATE_SETTLEMENT_RESOLUTION_FAILED',
-            category: 'criticalDiscrepancies',
-          };
-        }
-      }
-
-      return {
-        paymentId: payment.id,
-        billerTransactionRef: row.billerTransactionRef,
-        billerStatus: row.rawBillerStatus,
-        internalStatus: payment.status,
-        billerAmount: row.amount,
-        internalAmount: payment.billAmount,
-        matchResult: ReconciliationMatchResult.CRITICAL_DISCREPANCY,
-        resolutionAction: 'SUPPORT_REVIEW_UNEXPECTED_INTERNAL_STATUS',
-        category: 'criticalDiscrepancies',
-      };
+  private async publishPostCommitEventSafely(
+    event:
+      | ReconciliationReportGeneratedEvent
+      | ReconciliationDiscrepancyDetectedEvent,
+  ): Promise<void> {
+    try {
+      await this.eventPublisher.publish(event);
+    } catch (error) {
+      this.logger.warn(
+        `Post-commit broker publish failed for ${event.eventType} (report#${event.reportId}); durable outbox_events row preserved: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
     }
-
-    if (row.normalizedStatus === 'FAILED') {
-      if (
-        payment.status === PaymentStatus.FAILED ||
-        payment.status === PaymentStatus.REFUNDED ||
-        payment.status === PaymentStatus.REJECTED
-      ) {
-        if (!amountsEqual) {
-          return {
-            paymentId: payment.id,
-            billerTransactionRef: row.billerTransactionRef,
-            billerStatus: row.rawBillerStatus,
-            internalStatus: payment.status,
-            billerAmount: row.amount,
-            internalAmount: payment.billAmount,
-            matchResult: ReconciliationMatchResult.AMOUNT_MISMATCH,
-            resolutionAction: 'SUPPORT_REVIEW_AMOUNT_MISMATCH',
-            category: 'amountMismatches',
-          };
-        }
-        return {
-          paymentId: payment.id,
-          billerTransactionRef: row.billerTransactionRef,
-          billerStatus: row.rawBillerStatus,
-          internalStatus: payment.status,
-          billerAmount: row.amount,
-          internalAmount: payment.billAmount,
-          matchResult: ReconciliationMatchResult.RECONCILED,
-          resolutionAction: 'CONFIRMED_FAILED_MATCH',
-          category: 'reconciled',
-        };
-      }
-
-      if (payment.status === PaymentStatus.COMPLETED) {
-        return {
-          paymentId: payment.id,
-          billerTransactionRef: row.billerTransactionRef,
-          billerStatus: row.rawBillerStatus,
-          internalStatus: payment.status,
-          billerAmount: row.amount,
-          internalAmount: payment.billAmount,
-          matchResult: ReconciliationMatchResult.CRITICAL_DISCREPANCY,
-          resolutionAction: 'SUPPORT_REVIEW_FAILED_VS_COMPLETED_MISMATCH',
-          category: 'criticalDiscrepancies',
-        };
-      }
-
-      const canResolveToFailed =
-        payment.status === PaymentStatus.UNKNOWN ||
-        (payment.status === PaymentStatus.SENT_TO_BILLER &&
-          billerProtocol === BillerProtocol.BATCH_CSV);
-
-      if (canResolveToFailed) {
-        if (!amountsEqual) {
-          return {
-            paymentId: payment.id,
-            billerTransactionRef: row.billerTransactionRef,
-            billerStatus: row.rawBillerStatus,
-            internalStatus: payment.status,
-            billerAmount: row.amount,
-            internalAmount: payment.billAmount,
-            matchResult: ReconciliationMatchResult.AMOUNT_MISMATCH,
-            resolutionAction: 'SUPPORT_REVIEW_AMOUNT_MISMATCH_ON_PENDING_PAYMENT',
-            category: 'amountMismatches',
-          };
-        }
-
-        try {
-          await this.paymentsService.resolvePaymentFromReconciliation({
-            paymentId: payment.id,
-            outcome: 'REJECTED',
-            externalTransactionReference: row.billerTransactionRef,
-            reason: `Authoritative settlement file confirmed ${row.rawBillerStatus} (ref: ${row.billerTransactionRef})`,
-            actor,
-            ipAddress,
-          });
-          return {
-            paymentId: payment.id,
-            billerTransactionRef: row.billerTransactionRef,
-            billerStatus: row.rawBillerStatus,
-            internalStatus: payment.status,
-            billerAmount: row.amount,
-            internalAmount: payment.billAmount,
-            matchResult: ReconciliationMatchResult.RECONCILED_REFUNDED,
-            resolutionAction: 'PAYMENT_REFUNDED_VIA_RECONCILIATION',
-            category: 'reconciledRefunded',
-          };
-        } catch (error) {
-          this.logger.error(
-            `Failed resolving Payment#${payment.id.toString()} to FAILED/REFUNDED during reconciliation: ${error instanceof Error ? error.message : 'unknown error'}`,
-          );
-          return {
-            paymentId: payment.id,
-            billerTransactionRef: row.billerTransactionRef,
-            billerStatus: row.rawBillerStatus,
-            internalStatus: payment.status,
-            billerAmount: row.amount,
-            internalAmount: payment.billAmount,
-            matchResult: ReconciliationMatchResult.CRITICAL_DISCREPANCY,
-            resolutionAction: 'SUPPORT_REVIEW_REFUND_RESOLUTION_FAILED',
-            category: 'criticalDiscrepancies',
-          };
-        }
-      }
-    }
-
-    // REVERSED status from biller
-    if (
-      (payment.status === PaymentStatus.REFUNDED ||
-        payment.status === PaymentStatus.FAILED) &&
-      amountsEqual
-    ) {
-      return {
-        paymentId: payment.id,
-        billerTransactionRef: row.billerTransactionRef,
-        billerStatus: row.rawBillerStatus,
-        internalStatus: payment.status,
-        billerAmount: row.amount,
-        internalAmount: payment.billAmount,
-        matchResult: ReconciliationMatchResult.RECONCILED,
-        resolutionAction: 'CONFIRMED_REVERSAL_MATCH',
-        category: 'reconciled',
-      };
-    }
-
-    return {
-      paymentId: payment.id,
-      billerTransactionRef: row.billerTransactionRef,
-      billerStatus: row.rawBillerStatus,
-      internalStatus: payment.status,
-      billerAmount: row.amount,
-      internalAmount: payment.billAmount,
-      matchResult: ReconciliationMatchResult.CRITICAL_DISCREPANCY,
-      resolutionAction: 'SUPPORT_REVIEW_BILLER_REVERSAL',
-      category: 'criticalDiscrepancies',
-    };
   }
 
   private async findExistingByChecksum(fileChecksum: string) {
@@ -1266,12 +682,12 @@ export class ReconciliationService {
     });
   }
 
-  private handleExistingSettlementFile(
+  private tryBuildReplayOrThrow(
     existing: NonNullable<
       Awaited<ReturnType<ReconciliationService['findExistingByChecksum']>>
     >,
     expectedBillerId: bigint,
-  ): IngestSettlementFileResultDto {
+  ): IngestSettlementFileResultDto | null {
     if (existing.billerId !== expectedBillerId) {
       throw new DomainException(
         DomainErrorCode.CONFLICT,
@@ -1291,10 +707,17 @@ export class ReconciliationService {
           ...existing.reconciliationReport,
           settlementFile: existing,
         }),
-        entries: existing.reconciliationReport.entries.map((e) =>
-          mapEntryToDto(e),
+        entries: existing.reconciliationReport.entries.map((entry) =>
+          mapEntryToDto(entry),
         ),
       };
+    }
+
+    if (
+      existing.status === SettlementFileStatus.FAILED &&
+      existing.reconciliationReport === null
+    ) {
+      return null;
     }
 
     throw new DomainException(
@@ -1340,7 +763,12 @@ export class ReconciliationService {
 
     const where: Prisma.ReconciliationReportWhereInput = {
       ...(query.reportDate
-        ? { reportDate: parseUtcDateOrThrow(query.reportDate, 'reportDate') }
+        ? {
+            reportDate: parseStrictUtcCalendarDate(
+              query.reportDate,
+              'reportDate',
+            ),
+          }
         : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(query.billerId
@@ -1470,7 +898,12 @@ export class ReconciliationService {
 
     const reportFilter: Prisma.ReconciliationReportWhereInput = {
       ...(query.reportDate
-        ? { reportDate: parseUtcDateOrThrow(query.reportDate, 'reportDate') }
+        ? {
+            reportDate: parseStrictUtcCalendarDate(
+              query.reportDate,
+              'reportDate',
+            ),
+          }
         : {}),
       ...(query.reportStatus ? { status: query.reportStatus } : {}),
       ...(query.billerId
