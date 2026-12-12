@@ -98,4 +98,45 @@ describe('validateEnv', () => {
       }),
     ).toThrow('Invalid JWT_EXPIRES_IN_SECONDS');
   });
+
+  it('validates optional biller integration base URLs and callback secrets', () => {
+    const result = validateEnv({
+      DATABASE_URL: validDatabaseUrl,
+      ELECTROCO_BASE_URL: 'http://mock-electroco:4001',
+      AQUACO_BASE_URL: 'http://mock-aquaco:4002/soap',
+      TOPUPNET_BASE_URL: 'http://mock-topupnet:4003',
+      TOPUPNET_CALLBACK_URL: 'http://app:3000/api/v1/payments/callbacks/TOPUPNET',
+      BILLER_CALLBACK_SECRET_TOPUPNET: 'topupnet_callback_secret_2026',
+    });
+
+    expect(result.ELECTROCO_BASE_URL).toBe('http://mock-electroco:4001');
+    expect(result.AQUACO_BASE_URL).toBe('http://mock-aquaco:4002/soap');
+    expect(result.TOPUPNET_BASE_URL).toBe('http://mock-topupnet:4003');
+    expect(result.TOPUPNET_CALLBACK_URL).toBe(
+      'http://app:3000/api/v1/payments/callbacks/TOPUPNET',
+    );
+    expect(result.BILLER_CALLBACK_SECRET_TOPUPNET).toBe(
+      'topupnet_callback_secret_2026',
+    );
+  });
+
+  it('rejects malformed or non-http(s) biller base URLs without leaking credentials', () => {
+    expect(() =>
+      validateEnv({
+        DATABASE_URL: validDatabaseUrl,
+        ELECTROCO_BASE_URL: 'ftp://secret_user:secret_pass@electroco.local',
+      }),
+    ).toThrow('Invalid ELECTROCO_BASE_URL');
+
+    try {
+      validateEnv({
+        DATABASE_URL: validDatabaseUrl,
+        AQUACO_BASE_URL: 'not-a-valid-url',
+      });
+      expect.unreachable('Expected validateEnv to throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain('Invalid AQUACO_BASE_URL');
+    }
+  });
 });

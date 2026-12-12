@@ -296,6 +296,168 @@ describe('External Biller Adapters & Factory', () => {
       ).executePayment(req, ctx);
       expect(topup504.outcome).toBe('TIMEOUT');
     });
+
+    it('normalizes transient HTTP 500 (non-Fault) and network failures (ECONNREFUSED) to TIMEOUT across ElectroCo, AquaCo, and TopUpNet', async () => {
+      const makeStatusTransport = (
+        status: number,
+        body: string,
+      ): BillerHttpTransport => ({
+        fetch: vi.fn().mockResolvedValue({
+          ok: false,
+          status,
+          text: async () => body,
+        }),
+      });
+      const networkErrorTransport: BillerHttpTransport = {
+        fetch: vi.fn().mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:4001')),
+      };
+      const req = {
+        paymentReference: 'PAY-TRANSIENT-500',
+        billReference: 'REF-500',
+        billAmount: '150.00',
+        idempotencyKey: 'idem-transient-500',
+      };
+      const ctx = { endpointConfig: { baseUrl: 'http://biller.local' } };
+
+      const electro500 = await new ElectroCoAdapter(
+        makeStatusTransport(500, 'Internal Server Error'),
+      ).executePayment(req, ctx);
+      expect(electro500.outcome).toBe('TIMEOUT');
+
+      const aqua500NoFault = await new AquaCoAdapter(
+        makeStatusTransport(500, '<html>500 Upstream Proxy Failure</html>'),
+      ).executePayment(req, ctx);
+      expect(aqua500NoFault.outcome).toBe('TIMEOUT');
+
+      const topup500 = await new TopUpNetAdapter(
+        makeStatusTransport(500, '{"error":"temporary outage"}'),
+      ).executePayment(req, ctx);
+      expect(topup500.outcome).toBe('TIMEOUT');
+
+      const electroNetErr = await new ElectroCoAdapter(
+        networkErrorTransport,
+      ).executePayment(req, ctx);
+      expect(electroNetErr.outcome).toBe('TIMEOUT');
+
+      const aquaNetErr = await new AquaCoAdapter(
+        networkErrorTransport,
+      ).executePayment(req, ctx);
+      expect(aquaNetErr.outcome).toBe('TIMEOUT');
+
+      const topupNetErr = await new TopUpNetAdapter(
+        networkErrorTransport,
+      ).executePayment(req, ctx);
+      expect(topupNetErr.outcome).toBe('TIMEOUT');
+    });
+
+    it('parses AquaCo provider-specific SOAP/XML field names and preserves provider error codes on Fault rejection', async () => {
+      const inquiryTransport: BillerHttpTransport = {
+        fetch: vi.fn().mockResolvedValue({
+          ok: true,
+          status: 200,
+          text: async () =>
+            `<soapenv:Envelope><soapenv:Body><WaterBillInquiryResponse><SubscriberNumber>WTR-SUB-77</SubscriberNumber><BalanceDue>210.25</BalanceDue><CycleCode>2026-12</CycleCode></WaterBillInquiryResponse></soapenv:Body></soapenv:Envelope>`,
+        }),
+      };
+
+      const inquiry = await new AquaCoAdapter(inquiryTransport).inquireBill(
+        'WTR-SUB-77',
+        { endpointConfig: { baseUrl: 'http://aquaco.local/soap' } },
+      );
+      expect(inquiry.billReference).toBe('WTR-SUB-77');
+      expect(inquiry.outstandingAmount).toBe('210.25');
+
+      const paymentTransport: BillerHttpTransport = {
+        fetch: vi.fn().mockResolvedValue({
+          ok: true,
+          status: 200,
+          text: async () =>
+            `<soapenv:Envelope><soapenv:Body><WaterPaymentResponse><PaymentStatus>CONFIRMED_PAID</PaymentStatus><ReceiptNumber>AQ-RCPT-881</ReceiptNumber></WaterPaymentResponse></soapenv:Body></soapenv:Envelope>`,
+        }),
+      };
+
+      const payment = await new AquaCoAdapter(paymentTransport).executePayment(
+        {
+          paymentReference: 'PAY-AQ-1',
+          billReference: 'WTR-SUB-77',
+          billAmount: '210.25',
+          idempotencyKey: 'idem-aq-1',
+        },
+        { endpointConfig: { baseUrl: 'http://aquaco.local/soap' } },
+      );
+      expect(payment).toEqual({
+        outcome: 'PAID',
+        externalTransactionReference: 'AQ-RCPT-881',
+      });
+
+      const faultTransport: BillerHttpTransport = {
+        fetch: vi.fn().mockResolvedValue({
+          ok: false,
+          status: 500,
+          text: async () =>
+            `<soapenv:Envelope><soapenv:Body><soapenv:Fault><faultcode>AQ_ERR_OVERPAYMENT</faultcode><faultstring>Amount exceeds current water bill</faultstring></soapenv:Fault></soapenv:Body></soapenv:Envelope>`,
+        }),
+      };
+
+      const rejected = await new AquaCoAdapter(faultTransport).executePayment(
+        {
+          paymentReference: 'PAY-AQ-OVER',
+          billReference: 'WTR-SUB-77',
+          billAmount: '500.00',
+          idempotencyKey: 'idem-aq-over',
+        },
+        { endpointConfig: { baseUrl: 'http://aquaco.local/soap' } },
+      );
+      expect(rejected.outcome).toBe('REJECTED');
+      expect(rejected.reason).toContain('AQ_ERR_OVERPAYMENT');
+      expect(rejected.reason).toContain('Amount exceeds current water bill');
+    });
+
+    it('maps TopUpNet HTTP 200 pending response to ACCEPTED_ASYNC and forwards configured callbackUrl', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            status: 'pending',
+            externalTransactionReference: 'TUN-PEND-99',
+          }),
+      });
+      const transport: BillerHttpTransport = { fetch: fetchMock };
+
+      const adapter = new TopUpNetAdapter(transport);
+      const response = await adapter.executePayment(
+        {
+          paymentReference: 'PAY-TOPUP-PEND',
+          billReference: '01099887766',
+          billAmount: '50.00',
+          idempotencyKey: 'idem-topup-pend',
+        },
+        {
+          endpointConfig: {
+            baseUrl: 'http://topupnet.local',
+            callbackUrl: 'http://app:3000/api/v1/payments/callbacks/TOPUPNET',
+          },
+        },
+      );
+
+      expect(response).toEqual({
+        outcome: 'ACCEPTED_ASYNC',
+        externalTransactionReference: 'TUN-PEND-99',
+      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://topupnet.local/recharges',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            paymentReference: 'PAY-TOPUP-PEND',
+            billReference: '01099887766',
+            billAmount: '50.00',
+            callbackUrl: 'http://app:3000/api/v1/payments/callbacks/TOPUPNET',
+          }),
+        }),
+      );
+    });
   });
 
   describe('NetCoAdapter (BATCH_CSV)', () => {
