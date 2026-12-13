@@ -37,14 +37,10 @@ function createMockFeesDeps() {
 
   const billersMock = {};
   const promotionsMock = {
-    findActivePromotionForBiller: vi
-      .fn()
-      .mockRejectedValue(new NotImplementedException('Promotions scaffold')),
+    findActivePromotionForBiller: vi.fn().mockResolvedValue(null),
   };
   const auditMock = {
-    record: vi
-      .fn()
-      .mockRejectedValue(new NotImplementedException('Audit scaffold')),
+    record: vi.fn().mockResolvedValue(undefined),
   };
 
   const service = new FeesService(
@@ -157,8 +153,12 @@ describe('Fee Strategies & FeesService', () => {
         updatedAt: now,
       });
       promotionsMock.findActivePromotionForBiller.mockResolvedValue({
+        id: 5n,
+        billerId: 20n,
         isPromoActive: true,
-        promoFeeOverride: new Prisma.Decimal('0.00'),
+        promoFeeOverride: '0.00',
+        promoStartsAt: new Date('2026-12-07T00:00:00.000Z'),
+        promoEndsAt: new Date('2026-12-08T00:00:00.000Z'),
       });
 
       const breakdown = await service.calculateFeeBreakdown(
@@ -174,10 +174,16 @@ describe('Fee Strategies & FeesService', () => {
         totalAmount: '350.00',
         promoApplied: true,
       });
+      expect(promotionsMock.findActivePromotionForBiller).toHaveBeenCalledWith(
+        20n,
+        now,
+        undefined,
+      );
+      expect(prismaMock.promotion.findFirst).not.toHaveBeenCalled();
     });
 
-    it('uses DB promotion fallback when PromotionsService throws NotImplementedException', async () => {
-      const { service, prismaMock } = createMockFeesDeps();
+    it('delegates strictly to PromotionsService public contract without any direct Prisma promotion fallback', async () => {
+      const { service, prismaMock, promotionsMock } = createMockFeesDeps();
       const now = new Date('2026-12-07T10:00:00.000Z');
 
       prismaMock.feeConfiguration.findFirst.mockResolvedValue({
@@ -193,9 +199,7 @@ describe('Fee Strategies & FeesService', () => {
         createdAt: now,
         updatedAt: now,
       });
-      prismaMock.promotion.findFirst.mockResolvedValue({
-        promoFeeOverride: new Prisma.Decimal('0.00'),
-      });
+      promotionsMock.findActivePromotionForBiller.mockResolvedValue(null);
 
       const breakdown = await service.calculateFeeBreakdown(
         30n,
@@ -203,10 +207,22 @@ describe('Fee Strategies & FeesService', () => {
         true,
         now,
       );
-      expect(breakdown.promoApplied).toBe(true);
-      expect(breakdown.serviceFee).toBe('0.00');
-      expect(breakdown.agentCommission).toBe('0.00');
-      expect(breakdown.totalAmount).toBe('250.00');
+      expect(breakdown).toEqual({
+        billAmount: '250.00',
+        serviceFee: '4.00',
+        agentCommission: '1.60',
+        totalAmount: '254.00',
+        promoApplied: false,
+      });
+      expect(prismaMock.promotion.findFirst).not.toHaveBeenCalled();
+
+      promotionsMock.findActivePromotionForBiller.mockRejectedValueOnce(
+        new NotImplementedException('Unexpected failure'),
+      );
+      await expect(
+        service.calculateFeeBreakdown(30n, '250.00', true, now),
+      ).rejects.toBeInstanceOf(NotImplementedException);
+      expect(prismaMock.promotion.findFirst).not.toHaveBeenCalled();
     });
   });
 
