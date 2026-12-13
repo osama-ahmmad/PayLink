@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable, NotImplementedException } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { ActorType, FeeType } from '../../../common/enums/domain.enums.js';
 import {
   DomainErrorCode,
@@ -42,21 +42,6 @@ import {
  */
 export const AGENT_COMMISSION_PERCENTAGE_POINTS: PercentagePointsString =
   '40.00';
-
-interface ActivePromotionLike {
-  readonly isPromoActive?: boolean;
-  readonly promoFeeOverride?: string | Prisma.Decimal | number;
-  readonly promoStartsAt?: Date;
-  readonly promoEndsAt?: Date;
-}
-
-function isPromotionRecord(value: unknown): value is ActivePromotionLike {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'promoFeeOverride' in value
-  );
-}
 
 function mapFeeConfigRow(row: {
   readonly id: bigint;
@@ -167,45 +152,20 @@ export class FeesService {
   private async resolveActivePromotion(
     billerId: bigint,
     at: Date,
-    db: DbClient,
+    tx?: PrismaTransactionClient,
   ): Promise<{ readonly promoFeeOverride: DecimalAmountString } | null> {
-    try {
-      const promo = await this.promotionsService.findActivePromotionForBiller(
-        billerId,
-        at,
-      );
-      if (isPromotionRecord(promo) && promo.promoFeeOverride !== undefined) {
-        return {
-          promoFeeOverride: toMoneyString(promo.promoFeeOverride),
-        };
-      }
+    const promo = await this.promotionsService.findActivePromotionForBiller(
+      billerId,
+      at,
+      tx,
+    );
+    if (!promo) {
       return null;
-    } catch (error) {
-      if (!(error instanceof NotImplementedException)) {
-        throw error;
-      }
-      // Fallback read-only lookup while unowned supporting/promotions scaffold throws NotImplementedException.
-      const activePromo = await db.promotion.findFirst({
-        where: {
-          billerId,
-          isPromoActive: true,
-          promoStartsAt: { lte: at },
-          promoEndsAt: { gt: at },
-        },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: {
-          promoFeeOverride: true,
-        },
-      });
-
-      if (!activePromo) {
-        return null;
-      }
-
-      return {
-        promoFeeOverride: toMoneyString(activePromo.promoFeeOverride),
-      };
     }
+
+    return {
+      promoFeeOverride: toMoneyString(promo.promoFeeOverride),
+    };
   }
 
   /**
@@ -311,9 +271,8 @@ export class FeesService {
     }
 
     const normalizedBill = toMoneyString(billDecimal);
-    const db: DbClient = tx ?? this.prisma;
     const activeConfig = await this.getActiveFeeConfiguration(billerId, tx);
-    const activePromotion = await this.resolveActivePromotion(billerId, at, db);
+    const activePromotion = await this.resolveActivePromotion(billerId, at, tx);
 
     let strategy: FeeStrategy;
     let promoApplied = false;
