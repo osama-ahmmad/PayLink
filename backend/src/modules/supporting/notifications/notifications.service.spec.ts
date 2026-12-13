@@ -259,6 +259,7 @@ function createHarness(options?: {
 
   const service = new NotificationsService(
     prismaMock as unknown as PrismaService,
+    [smsAdapter, pushAdapter, emailAdapter],
   );
 
   return {
