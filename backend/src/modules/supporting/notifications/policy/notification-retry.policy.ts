@@ -12,7 +12,9 @@ export const DEFAULT_MAX_NOTIFICATION_RETRIES = 3;
 export const DEFAULT_NOTIFICATION_RETRY_BASE_DELAY_MS = 1_000;
 
 export interface NotificationRetryTransition {
-  readonly status: NotificationStatus.FAILED | NotificationStatus.UNDELIVERED;
+  readonly status:
+    | typeof NotificationStatus.FAILED
+    | typeof NotificationStatus.UNDELIVERED;
   readonly retryCount: number;
   readonly nextRetryAt: Date | null;
   readonly exhausted: boolean;

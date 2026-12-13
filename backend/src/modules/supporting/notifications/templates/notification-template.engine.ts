@@ -130,10 +130,13 @@ function sanitizeTemplateValue(raw: unknown): string {
   if (raw === null || raw === undefined) {
     return '';
   }
-  return String(raw)
-    .replace(/[\r\n\t\x00-\x1F\x7F]+/g, ' ')
-    .trim()
-    .slice(0, MAX_VARIABLE_LENGTH);
+  const cleaned = Array.from(String(raw))
+    .map((ch) => {
+      const code = ch.charCodeAt(0);
+      return code < 32 || code === 127 ? ' ' : ch;
+    })
+    .join('');
+  return cleaned.replace(/\s+/g, ' ').trim().slice(0, MAX_VARIABLE_LENGTH);
 }
 
 function interpolate(

@@ -17,11 +17,24 @@ export interface ValidatedEnv {
   TOPUPNET_CALLBACK_URL?: string;
   NETCO_BASE_URL?: string;
   NETCO_API_KEY?: string;
+  REDIS_URL?: string;
+  NOTIFICATION_STREAM_KEY?: string;
+  NOTIFICATION_CONSUMER_GROUP?: string;
+  NOTIFICATION_MAX_RETRIES?: number;
+  NOTIFICATION_RETRY_BASE_DELAY_MS?: number;
+  NOTIFICATION_WORKER_POLL_INTERVAL_MS?: number;
+  SMS_PROVIDER_URL?: string;
+  SMS_PROVIDER_API_KEY?: string;
+  PUSH_PROVIDER_URL?: string;
+  PUSH_PROVIDER_API_KEY?: string;
+  EMAIL_PROVIDER_URL?: string;
+  EMAIL_PROVIDER_API_KEY?: string;
 }
 
 const VALID_NODE_ENVS = new Set<NodeEnv>(['development', 'production', 'test']);
 const VALID_DB_PROTOCOLS = new Set(['postgresql:', 'postgres:']);
 const VALID_HTTP_PROTOCOLS = new Set(['http:', 'https:']);
+const VALID_REDIS_PROTOCOLS = new Set(['redis:', 'rediss:']);
 const MIN_JWT_SECRET_LENGTH = 32;
 const MIN_JWT_EXPIRES_IN_SECONDS = 60;
 const MAX_JWT_EXPIRES_IN_SECONDS = 86_400;
@@ -171,6 +184,9 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     'TOPUPNET_BASE_URL',
     'TOPUPNET_CALLBACK_URL',
     'NETCO_BASE_URL',
+    'SMS_PROVIDER_URL',
+    'PUSH_PROVIDER_URL',
+    'EMAIL_PROVIDER_URL',
   ] as const;
   for (const key of optionalUrlKeys) {
     const validatedUrl = validateOptionalHttpUrl(config, key);
@@ -184,11 +200,65 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     'AQUACO_API_KEY',
     'TOPUPNET_API_KEY',
     'NETCO_API_KEY',
+    'SMS_PROVIDER_API_KEY',
+    'PUSH_PROVIDER_API_KEY',
+    'EMAIL_PROVIDER_API_KEY',
+    'NOTIFICATION_STREAM_KEY',
+    'NOTIFICATION_CONSUMER_GROUP',
   ] as const;
   for (const key of optionalApiKeyKeys) {
     const rawKey = config[key];
     if (typeof rawKey === 'string' && rawKey.trim().length > 0) {
       validated[key] = rawKey.trim();
+    }
+  }
+
+  const rawRedisUrl = config.REDIS_URL;
+  if (rawRedisUrl !== undefined && rawRedisUrl !== '') {
+    if (typeof rawRedisUrl !== 'string' || rawRedisUrl.trim().length === 0) {
+      throw new Error(
+        'Invalid REDIS_URL: must be a valid redis:// or rediss:// URL.',
+      );
+    }
+    const trimmedRedisUrl = rawRedisUrl.trim();
+    let parsedRedis: URL;
+    try {
+      parsedRedis = new URL(trimmedRedisUrl);
+    } catch {
+      throw new Error(
+        'Invalid REDIS_URL: must be a valid redis:// or rediss:// URL.',
+      );
+    }
+    if (!VALID_REDIS_PROTOCOLS.has(parsedRedis.protocol) || !parsedRedis.hostname) {
+      throw new Error(
+        'Invalid REDIS_URL: must use redis:// or rediss:// with a valid host.',
+      );
+    }
+    validated.REDIS_URL = trimmedRedisUrl;
+  }
+
+  const optionalIntBounds: Array<{
+    key:
+      | 'NOTIFICATION_MAX_RETRIES'
+      | 'NOTIFICATION_RETRY_BASE_DELAY_MS'
+      | 'NOTIFICATION_WORKER_POLL_INTERVAL_MS';
+    min: number;
+    max: number;
+  }> = [
+    { key: 'NOTIFICATION_MAX_RETRIES', min: 0, max: 10 },
+    { key: 'NOTIFICATION_RETRY_BASE_DELAY_MS', min: 10, max: 300_000 },
+    { key: 'NOTIFICATION_WORKER_POLL_INTERVAL_MS', min: 50, max: 60_000 },
+  ];
+  for (const { key, min, max } of optionalIntBounds) {
+    const rawVal = config[key];
+    if (rawVal !== undefined && rawVal !== '') {
+      const parsed = Number(rawVal);
+      if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+        throw new Error(
+          `Invalid ${key}: expected an integer between ${min} and ${max}.`,
+        );
+      }
+      validated[key] = parsed;
     }
   }
 

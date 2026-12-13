@@ -22,9 +22,14 @@ services:
       AQUACO_BASE_URL: http://mock-aquaco:4002/soap
       TOPUPNET_BASE_URL: http://mock-topupnet:4003
       TOPUPNET_CALLBACK_URL: http://app:3000/api/v1/payments/callbacks/TOPUPNET
+      REDIS_URL: redis://redis:6379
+      NOTIFICATION_MAX_RETRIES: ${NOTIFICATION_MAX_RETRIES:-3}
+      NOTIFICATION_RETRY_BASE_DELAY_MS: ${NOTIFICATION_RETRY_BASE_DELAY_MS:-1000}
 
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       mock-electroco:
         condition: service_healthy
@@ -182,9 +187,63 @@ services:
       - paylink-network
 
 
+  # Message Broker: Redis Streams (ADR-002)
+  redis:
+    image: redis:7-alpine
+
+    restart: unless-stopped
+
+    command: ["redis-server", "--appendonly", "yes"]
+
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
+
+    volumes:
+      - redis_data:/data
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+    networks:
+      - paylink-network
+
+
+  # Standalone Notifications Outbox Relay & Retry Worker (ADR-002)
+  notification-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+
+    restart: unless-stopped
+
+    command: ["node", "dist/worker/notifications.worker.js"]
+
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-paylink_user}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-paylink}?schema=public
+      REDIS_URL: redis://redis:6379
+      NOTIFICATION_MAX_RETRIES: ${NOTIFICATION_MAX_RETRIES:-3}
+      NOTIFICATION_RETRY_BASE_DELAY_MS: ${NOTIFICATION_RETRY_BASE_DELAY_MS:-1000}
+      NOTIFICATION_WORKER_POLL_INTERVAL_MS: ${NOTIFICATION_WORKER_POLL_INTERVAL_MS:-1000}
+
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+    networks:
+      - paylink-network
+
+
 # Persistent storage
 volumes:
   postgres_data:
+  redis_data:
 
 
 # Internal network

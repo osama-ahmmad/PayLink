@@ -321,7 +321,7 @@ export class NotificationsService {
     }
 
     const adapter = this.adapterRegistry.resolve(notification.channel);
-    let delivered = false;
+    let delivered: boolean;
     let normalizedErrorMessage: string | null = null;
     let retryable = true;
 
