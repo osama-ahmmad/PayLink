@@ -141,7 +141,9 @@ export class OutboxRelayService {
     );
     const consumedBrokerMessages = await this.consumeBrokerEvents(100, now);
     const processedRetries =
-      await this.notificationsService.processPendingRetries(now);
+      await this.notificationsService.processPendingRetries(now, {
+        materializePendingOutbox: false,
+      });
 
     return {
       publishedOutboxEvents,

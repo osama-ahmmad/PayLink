@@ -167,19 +167,11 @@ export class NotificationsService {
     });
 
     if (existing) {
-      if (
-        existing.status === NotificationStatus.SENT ||
-        existing.status === NotificationStatus.UNDELIVERED
-      ) {
-        return existing;
-      }
-      if (
-        existing.nextRetryAt &&
-        existing.nextRetryAt.getTime() > now.getTime()
-      ) {
-        return existing;
-      }
-      return this.attemptDelivery(existing, data.subject, now);
+      // Strictly idempotent: once a notification row exists for (outboxEventId, channel),
+      // duplicate broker redelivery must never trigger an out-of-band delivery attempt.
+      // Scheduled retries (and crash-recovered PENDING rows) are owned exclusively by
+      // processPendingRetries().
+      return existing;
     }
 
     let messageBody = data.messageBody ?? '';
@@ -219,57 +211,66 @@ export class NotificationsService {
    * caller invokes `processPendingRetries()` without running `OutboxRelayService`
    * first (preserving backwards compatibility with direct unit/scheduler calls).
    */
-  async processPendingRetries(now: Date = new Date()): Promise<number> {
-    // 1. Materialize any unpublished notification outbox events idempotently
-    const pendingEvents = await this.prisma.outboxEvent.findMany({
-      where: {
-        status: OutboxEventStatus.PENDING,
-        eventType: { in: Array.from(ALL_NOTIFICATION_EVENT_TYPES) },
-      },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      take: 100,
-    });
+  async processPendingRetries(
+    now: Date = new Date(),
+    options?: { materializePendingOutbox?: boolean },
+  ): Promise<number> {
+    const shouldMaterializeOutbox = options?.materializePendingOutbox ?? true;
 
-    for (const event of pendingEvents) {
-      const data = event.payload as unknown as NotificationOutboxPayload;
-      const existing = await this.prisma.notification.findFirst({
+    // 1. Optionally materialize unpublished notification outbox events idempotently
+    //    (only when called standalone without OutboxRelayService owning broker publishing)
+    if (shouldMaterializeOutbox) {
+      const pendingEvents = await this.prisma.outboxEvent.findMany({
         where: {
-          outboxEventId: event.id,
-          channel: data.channel,
+          status: OutboxEventStatus.PENDING,
+          eventType: { in: Array.from(ALL_NOTIFICATION_EVENT_TYPES) },
+          OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
         },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: 100,
       });
 
-      if (!existing) {
-        let messageBody = data.messageBody ?? '';
-        if (data.templateKey && !messageBody.trim()) {
-          messageBody = this.templateEngine.render(
-            data.templateKey,
-            data.channel,
-            data.templateVariables ?? {},
-          ).body;
-        }
-
-        await this.prisma.notification.create({
-          data: {
-            userId: BigInt(String(data.recipientUserId)),
-            paymentId: data.paymentId ? BigInt(String(data.paymentId)) : null,
+      for (const event of pendingEvents) {
+        const data = event.payload as unknown as NotificationOutboxPayload;
+        const existing = await this.prisma.notification.findFirst({
+          where: {
             outboxEventId: event.id,
             channel: data.channel,
-            destination: String(data.destination ?? '').trim(),
-            messageBody,
-            status: NotificationStatus.PENDING,
-            retryCount: 0,
+          },
+        });
+
+        if (!existing) {
+          let messageBody = data.messageBody ?? '';
+          if (data.templateKey && !messageBody.trim()) {
+            messageBody = this.templateEngine.render(
+              data.templateKey,
+              data.channel,
+              data.templateVariables ?? {},
+            ).body;
+          }
+
+          await this.prisma.notification.create({
+            data: {
+              userId: BigInt(String(data.recipientUserId)),
+              paymentId: data.paymentId ? BigInt(String(data.paymentId)) : null,
+              outboxEventId: event.id,
+              channel: data.channel,
+              destination: String(data.destination ?? '').trim(),
+              messageBody,
+              status: NotificationStatus.PENDING,
+              retryCount: 0,
+            },
+          });
+        }
+
+        await this.prisma.outboxEvent.update({
+          where: { id: event.id },
+          data: {
+            status: OutboxEventStatus.PUBLISHED,
+            publishedAt: now,
           },
         });
       }
-
-      await this.prisma.outboxEvent.update({
-        where: { id: event.id },
-        data: {
-          status: OutboxEventStatus.PUBLISHED,
-          publishedAt: now,
-        },
-      });
     }
 
     // 2. Process due PENDING / FAILED notifications

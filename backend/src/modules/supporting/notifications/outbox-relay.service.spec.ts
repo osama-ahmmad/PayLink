@@ -309,4 +309,55 @@ describe('OutboxRelayService + PaymentNotificationObserver + Broker', () => {
     expect(h.outboxEvents[0]?.retryCount).toBe(1);
     expect(h.outboxEvents[0]?.nextAttemptAt).toBeInstanceOf(Date);
   });
+
+  it('regression: runWorkerCycle does not bypass broker on publish failure and duplicate broker delivery does not trigger extra retry attempts on FAILED notifications', async () => {
+    const h = createRelayHarness(async () => {
+      throw new Error('SMS provider 503');
+    });
+
+    // 1. Broker failure during runWorkerCycle must NOT bypass broker via processPendingRetries
+    vi.spyOn(h.broker, 'publish').mockRejectedValueOnce(
+      new Error('Redis temporarily unreachable'),
+    );
+    await h.notificationsService.enqueueNotification({
+      recipientUserId: 10n,
+      paymentId: 601n,
+      channel: NotificationChannel.SMS,
+      destination: '+201001234567',
+      messageBody: 'No broker bypass',
+      eventType: NOTIFICATION_EVENT_TYPES.PAYMENT_COMPLETED,
+    });
+
+    const failedCycle = await h.relay.runWorkerCycle(
+      new Date('2026-12-13T10:00:00.000Z'),
+    );
+    expect(failedCycle.publishedOutboxEvents).toBe(0);
+    expect(h.outboxEvents[0]?.status).toBe(OutboxEventStatus.PENDING);
+    expect(h.notifications).toHaveLength(0);
+
+    // 2. After broker recovers, initial delivery runs once -> FAILED (retryCount=1)
+    await h.relay.runWorkerCycle(new Date('2026-12-13T10:00:05.000Z'));
+    expect(h.notifications).toHaveLength(1);
+    expect(h.notifications[0]?.status).toBe(NotificationStatus.FAILED);
+    expect(h.notifications[0]?.retryCount).toBe(1);
+    const sendCallsAfterInitial = vi.mocked(h.smsAdapter.send).mock.calls.length;
+    expect(sendCallsAfterInitial).toBe(1);
+
+    // 3. Duplicate broker redelivery even AFTER nextRetryAt elapsed must NOT trigger extra delivery
+    await h.observer.handle(
+      {
+        outboxEventId: h.outboxEvents[0]!.id.toString(),
+        aggregateType: 'Payment',
+        aggregateId: '601',
+        eventType: NOTIFICATION_EVENT_TYPES.PAYMENT_COMPLETED,
+        payload: h.outboxEvents[0]!.payload as never,
+        occurredAt: '2026-12-13T10:00:00.000Z',
+      },
+      new Date('2026-12-13T10:05:00.000Z'),
+    );
+    expect(vi.mocked(h.smsAdapter.send).mock.calls.length).toBe(
+      sendCallsAfterInitial,
+    );
+    expect(h.notifications).toHaveLength(1);
+  });
 });

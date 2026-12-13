@@ -53,12 +53,17 @@ describe('NotificationsModule — Hard Case #5, Transactional Outbox & Worker Du
   let smsSendCalls = 0;
   let pushSendCalls = 0;
   let emailSendCalls = 0;
+  const smsCallsByPaymentId = new Map<string, number>();
 
   const mockSmsAdapter: NotificationAdapter = {
     providerName: 'ControllableMockSmsAdapter',
     supports: (ch) => ch === NotificationChannel.SMS,
-    send: async (_payload: OutboundNotificationPayload) => {
+    send: async (payload: OutboundNotificationPayload) => {
       smsSendCalls += 1;
+      if (payload.paymentId !== null && payload.paymentId !== undefined) {
+        const key = payload.paymentId.toString();
+        smsCallsByPaymentId.set(key, (smsCallsByPaymentId.get(key) ?? 0) + 1);
+      }
       if (smsShouldFail) {
         throw new Error('Mock SMS gateway 503 Service Unavailable');
       }
@@ -165,6 +170,22 @@ describe('NotificationsModule — Hard Case #5, Transactional Outbox & Worker Du
     });
     billerId = biller.id;
 
+    // Drain any setup notifications (e.g., wallet top-up SMS/Push enqueued above)
+    // and any stale pending outbox events from other E2E suites running against
+    // the same persistent PostgreSQL database before starting Hard Case #5.
+    smsShouldFail = false;
+    const drainNow = new Date(Date.now() + 3_600_000);
+    for (let i = 0; i < 20; i++) {
+      const drained = await outboxRelayService.runWorkerCycle(drainNow);
+      if (
+        drained.publishedOutboxEvents === 0 &&
+        drained.consumedBrokerMessages === 0 &&
+        drained.processedRetries === 0
+      ) {
+        break;
+      }
+    }
+
     // Ensure admin user exists for any cleanup/reference if needed
     void hashPassword;
     void UserRole;
@@ -246,14 +267,19 @@ describe('NotificationsModule — Hard Case #5, Transactional Outbox & Worker Du
     );
 
     notifs = await notificationsService.findByPaymentId(paymentId);
-    smsNotif = notifs.find((n) => n.channel === NotificationChannel.SMS);
+    const paymentSmsNotifs = notifs.filter(
+      (n) => n.channel === NotificationChannel.SMS,
+    );
+    expect(paymentSmsNotifs).toHaveLength(1);
+    smsNotif = paymentSmsNotifs[0];
 
     expect(smsNotif?.status).toBe(NotificationStatus.UNDELIVERED);
     expect(smsNotif?.retryCount).toBe(3);
     expect(smsNotif?.nextRetryAt).toBeNull();
     expect(smsNotif?.lastError).toContain('503');
-    // 1 initial attempt + 3 automatic retries = 4 total SMS attempts
+    // 1 initial attempt + 3 automatic retries = 4 total SMS attempts (both total and payment-scoped)
     expect(smsSendCalls - smsCallsBefore).toBe(4);
+    expect(smsCallsByPaymentId.get(paymentId.toString())).toBe(4);
 
     // 5. Payment remains COMPLETED and ledger settlement occurred exactly once
     const dbPayment = await prisma.payment.findUniqueOrThrow({
