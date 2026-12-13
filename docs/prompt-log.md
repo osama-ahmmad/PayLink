@@ -15,6 +15,7 @@
 | 2026-12-12 | Ahmed | Phase 2 Implementation (ReconciliationModule) | Antigravity – Gemini | [ReconciliationModule TDD Implementation Prompt](#prompt-reconciliation) | Inspected schema/migrations, `ReconciliationModule` stubs, `PaymentsService`/`PaymentStateMachine`, `NetCoAdapter`, and Support RBAC; applied strict Red → Green → Refactor TDD for Hard Case #7 (PAID vs FAILED), extracted provider-boundary CSV parsers, pure matching/classification engine, safe storage port, event consumer/outbox contracts, Support/Admin REST API, and PostgreSQL 17 E2E tests (91.44% line coverage). | Fixed |
 | 2026-12-12 | Ahmed | Phase 2 Implementation (Biller Runtime & Mock Servers) | Antigravity – Gemini (Medium) | [Biller Runtime & Mock Servers TDD Prompt](#prompt-09) | Inspected `main` (verifying existing adapters, factory, DEF-02, DEF-03, and DEF-07), applied Red → Green → Refactor TDD for transient 5xx/network normalization, AquaCo SOAP/XML fields & fault codes, TopUpNet `PENDING`/callbackUrl, and biller env validation; built runnable deterministic ElectroCo/AquaCo/TopUpNet mock servers with Docker Compose healthchecks and real PostgreSQL 17 E2E tests. | Fixed |
 | 2026-12-12 | Shimaa | Phase 2 Implementation (FraudModule) | Antigravity – Gemini (High) | [FraudModule TDD Implementation Prompt](#prompt-10) | Inspected schema, `UsersService`, `LimitsService`, `PaymentsService`, `WalletsService`, `LedgerService`, and `FraudModule` stubs; applied strict Red → Green → Refactor TDD for 5-in-60s velocity blocking, refactored into a concurrency-safe 4-step Chain of Responsibility (`AccountStatus` → `SinglePaymentLimit` → `RollingDailyLimit` → `VelocityLimit`), wired `PaymentsService` inside wallet-locked `tx`, and verified 91.11% line coverage plus 10/10 PostgreSQL 17 E2E suites (77 tests). | Fixed |
+| 2026-12-13 | Osama | Phase 2 Implementation (NotificationsModule) | Antigravity – Gemini (Medium) | [NotificationsModule TDD Implementation Prompt](#prompt-11) | Inspected schema (`notifications`, `outbox_events`), `PaymentsService`/`RefundsService`/`DisputesService`, `docker-compose.yml`, and `NotificationsModule` stubs; applied strict Red → Green → Refactor TDD for Hard Case #5 (SMS down → payment remains `COMPLETED`, 1 initial + 3 automatic retries → `UNDELIVERED`), extracted Observer Pattern, SMS/Push/Email adapters, safe template engine, Redis Streams broker (`ADR-002`), standalone worker in Docker Compose, and verified 50/50 unit/broker test files (292 tests, 85.31% coverage), `typecheck`, `lint`, and `build`. | Fixed |
 
 ---
 
@@ -878,4 +879,32 @@ Requirements:
   4. **Fixed (Preventing `MANUALLY_BLOCKED` clobbering & preserving atomic audit logs):** Routed velocity block application and expiry through conditional `UsersService.applyVelocityBlock` (`WHERE status IN ('ACTIVE', 'VELOCITY_BLOCKED')`) and `UsersService.clearExpiredVelocityBlock` (`WHERE status = 'VELOCITY_BLOCKED' AND (velocity_blocked_until IS NULL OR velocity_blocked_until <= now)`) inside `tx`, writing `USER_VELOCITY_BLOCKED` / `USER_VELOCITY_BLOCK_EXPIRED` audit logs atomically while guaranteeing velocity expiry can never clear `MANUALLY_BLOCKED` or `DEACTIVATED`.
   5. **Fixed (Vitest timeout on `app.module.spec.ts` in Docker bind-mount):** Running `app.module.spec.ts` with the default 5s timeout timed out at 5018ms when dynamically importing the full NestJS DI graph inside `node:26-alpine`; verified cleanly with `--testTimeout=15000` / `--testTimeout=20000` matching `AUDIT_MODULE_TDD_EVIDENCE.md`.
 - **Final Result:** `db:validate`, `db:migrate:deploy`, `typecheck`, `lint`, `build`, 44/44 unit test files (271 tests, 91.11% line coverage on `FraudModule`), and 10/10 real PostgreSQL 17 E2E suites (77 tests, including 6/6 in `test/fraud.e2e-spec.ts`) all passed with separate RED/GREEN/REFACTOR/integration commits.
+- **Final Verdict:** Fixed.
+
+---
+
+### Prompt 11 — NotificationsModule TDD Implementation
+<a id="prompt-11"></a>
+<details>
+<summary>Show Prompt 11 — NotificationsModule TDD Implementation</summary>
+
+Implement PayLink's `NotificationsModule` for Osama strictly according to the Student Project Brief, `OSAMA_NOTIFICATIONS_MODULE_GUIDE.md`, `PROJECT_STATUS_AND_ENHANCEMENTS.md`, `docs/requirements.md` (`FR-22`, `FR-23`, `BR-NOT-01`, Hard Case #5), `docs/backend/MODULE_CONTRACTS.md`, and `backend/prisma/schema.prisma`.
+Requirements:
+- Inspect schema (`notifications`, `outbox_events`), Payment state transitions, event contracts, user contact fields, Docker Compose, and tests before coding; do not modify applied migrations.
+- Support SMS, Push, Email, safe templates, durable transactional outbox written in the same DB transaction as payment outcomes, automatic retries up to 3 times with exponential backoff, and `UNDELIVERED` after exhaustion without blocking or rolling back payment.
+- Isolate provider adapters, normalize errors, make duplicate event delivery idempotent, ensure worker restart does not lose pending work, select broker/worker architecture in an ADR, and run broker/worker in Docker Compose.
+- Follow strict RED → GREEN → REFACTOR TDD commits for Hard Case #5 and record actual executed verification results honestly.
+
+</details>
+
+### Record 07 — NotificationsModule TDD, Transactional Outbox, Redis Streams Broker & Deterministic Clock Fixes
+- **Related Entry:** Prompt Log Entry 11 (`2026-12-13`, Osama).
+- **Initial Prompt:** Prompt 11 — NotificationsModule TDD Implementation.
+- **Actual Decisions & Fixes Made During Implementation:**
+  1. **Accepted (Zero schema migrations):** Verified `outbox_events` (`status`, `retry_count`, `next_attempt_at`, `published_at`) and `notifications` (`channel`, `destination`, `message_body`, `status`, `retry_count`, `next_retry_at`, `last_error`, `sent_at`, optional `outbox_event_id`) already support all `FR-22`/`FR-23`/`BR-NOT-01` requirements without schema or migration changes.
+  2. **Accepted (Redis Streams over RabbitMQ in `ADR-002`):** Selected `redis:7-alpine` + zero-dependency RESP2 TCP `RedisStreamsNotificationBroker` behind `NOTIFICATION_EVENT_BROKER` (with `InMemoryNotificationBroker` fallback for unit tests) to keep Docker Compose and CI lightweight while providing durable consumer groups and crash recovery (`XREADGROUP ... 0` + `XACK`).
+  3. **Fixed (Non-deterministic clock in `OutboxRelayService.consumeBrokerEvents`):** Initial refactor omitted passing `now` from `runWorkerCycle(now)` into `consumeBrokerEvents` / `observer.handle(message, now)`, causing `outbox-relay.service.spec.ts` worker-restart retry test to fail because `nextRetryAt` used wall-clock time instead of the test clock. Fixed by threading optional `now?: Date` through `NotificationEventObserver.handle` and `OutboxRelayService.consumeBrokerEvents`.
+  4. **Fixed (TypeScript 6 enum-as-namespace & ESLint `no-control-regex` / `no-useless-assignment`):** `tsc` flagged `NotificationStatus.FAILED` as a type-namespace error (`TS2702`, fixed via `typeof NotificationStatus.FAILED`) and `eslint` flagged control-char regex in `NotificationTemplateEngine` (replaced with character-code sanitization) and redundant `delivered = false` assignment in `NotificationsService`.
+  5. **Honest Local Verification Note:** All 50 unit/broker test files (292 tests, 85.31% line coverage on `NotificationsModule`), `db:validate`, `typecheck`, `lint`, and `build` passed locally. Running `test/notifications.e2e-spec.ts` against PostgreSQL 17 was attempted and failed at DB connection (`P1001: localhost:5433`) because Docker Desktop was not running on the local host; recorded honestly as blocked locally rather than claiming it passed.
+- **Final Result:** 4 separate TDD/feature commits on `feat/notifications-module` (RED `d900496`, GREEN `64ab7c3`, REFACTOR `01af569`, WORKER/ADR/E2E `347f34e`); `db:validate`, `typecheck`, `lint`, `build`, and 50/50 unit & broker tests (292/292) passed.
 - **Final Verdict:** Fixed.
