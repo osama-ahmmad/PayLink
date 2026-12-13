@@ -66,7 +66,7 @@ Reconciliation (provisional in Group 3: reconciliation → billers, payments, au
 | `disputes` | `DisputesService` | `openDispute`, `listMyDisputes`, `listDisputes`, `getDisputeByIdForRequester`, `approveDispute`, `rejectDispute` | Customer & Support APIs |
 | `audit` | `AuditService` | `record(input, tx?)`, `findByEntity(type, id, tx?)`, `findById(id)`, `queryAuditLogs(query)` + Admin/Support read-only API (`/api/v1/audit-logs`) | All domain modules |
 | `fraud` | `FraudService` *(Chain of Responsibility: `AccountStatusFraudCheck` → `SinglePaymentLimitFraudCheck` → `RollingDailyLimitFraudCheck` → `VelocityLimitFraudCheck`)* | `evaluatePaymentEligibility(userId, billAmount, options?)`, `evaluateVelocityWindow(userId, options?)`, `getEligibilityCheckOrder()` | `payments` |
-| `notifications` | `NotificationsService`, `NotificationAdapter` port | `enqueueNotification(payload, tx?)`, `processPendingRetries()` | `wallets`, `payments`, `refunds`, `disputes`, `reconciliation` |
+| `notifications` | `NotificationsService`, `OutboxRelayService`, `NotificationTemplateEngine`, `NotificationAdapterRegistry`, `NOTIFICATION_ADAPTERS`, `NOTIFICATION_EVENT_BROKER`, `NOTIFICATION_EVENT_OBSERVERS` *(Observer Pattern + Redis Streams / InMemory broker)* | `enqueueNotification(payload, tx?)`, `handleConsumedOutboxEvent(message, now?)`, `processPendingRetries(now?)`, `findByPaymentId(paymentId)`, `OutboxRelayService.runWorkerCycle(now?)` | `wallets`, `payments`, `refunds`, `disputes`, `reconciliation`, standalone `notification-worker` |
 | `promotions` | `PromotionsService` | `findActivePromotionForBiller(billerId, at)`, `configurePromotion(dto, actorId)` | `fees` |
 
 ---
