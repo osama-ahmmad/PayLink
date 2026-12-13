@@ -43,6 +43,7 @@ import type { UserProfileDto } from '../../identity-administration/users/dto/use
 import { UsersService } from '../../identity-administration/users/users.service.js';
 import { AuditService } from '../../supporting/audit/audit.service.js';
 import { FraudService } from '../../supporting/fraud/fraud.service.js';
+import { NOTIFICATION_EVENT_TYPES } from '../../supporting/notifications/interfaces/notification-events.interface.js';
 import { NotificationsService } from '../../supporting/notifications/notifications.service.js';
 import {
   enqueuePaymentNotification,
@@ -598,21 +599,33 @@ export class PaymentsService {
     recipientUser: UserProfileDto,
     payment: PaymentWithRelations,
     messageBody: string,
+    eventType: string = NOTIFICATION_EVENT_TYPES.NOTIFICATION_DISPATCH_REQUESTED,
+    tx?: PrismaTransactionClient,
   ): Promise<void> {
-    await enqueuePaymentNotification(this.notificationsService, {
-      recipientUserId: recipientUser.id,
-      paymentId: payment.id,
-      channel: NotificationChannel.SMS,
-      destination: recipientUser.phoneNumber,
-      messageBody,
-    });
-    await enqueuePaymentNotification(this.notificationsService, {
-      recipientUserId: recipientUser.id,
-      paymentId: payment.id,
-      channel: NotificationChannel.PUSH,
-      destination: recipientUser.id.toString(),
-      messageBody,
-    });
+    await enqueuePaymentNotification(
+      this.notificationsService,
+      {
+        recipientUserId: recipientUser.id,
+        paymentId: payment.id,
+        channel: NotificationChannel.SMS,
+        destination: recipientUser.phoneNumber,
+        messageBody,
+        eventType,
+      },
+      tx,
+    );
+    await enqueuePaymentNotification(
+      this.notificationsService,
+      {
+        recipientUserId: recipientUser.id,
+        paymentId: payment.id,
+        channel: NotificationChannel.PUSH,
+        destination: recipientUser.id.toString(),
+        messageBody,
+        eventType,
+      },
+      tx,
+    );
   }
 
   private async executeInitiatedPaymentPipeline(params: {
@@ -956,14 +969,21 @@ export class PaymentsService {
           tx,
         );
 
-        return this.loadPaymentDetailOrThrow(paymentId, tx);
-      });
+        const completedPayment = await this.loadPaymentDetailOrThrow(
+          paymentId,
+          tx,
+        );
 
-      await this.notifyCustomerPaymentOutcome(
-        payerUser,
-        completed,
-        `PayLink payment ${completed.paymentReference} for ${biller.name} (${totalAmount} EGP) completed successfully.`,
-      );
+        await this.notifyCustomerPaymentOutcome(
+          payerUser,
+          completedPayment,
+          `PayLink payment ${completedPayment.paymentReference} for ${biller.name} (${totalAmount} EGP) completed successfully.`,
+          NOTIFICATION_EVENT_TYPES.PAYMENT_COMPLETED,
+          tx,
+        );
+
+        return completedPayment;
+      });
 
       return {
         payment: mapPaymentToDto(completed),
@@ -1041,6 +1061,7 @@ export class PaymentsService {
           actorType,
           actorUserId,
           ipAddress,
+          payerUser,
         );
       } catch (releaseError) {
         // UC-04 Exception Flow 4a: Retain FAILED status so hold release can be
@@ -1049,15 +1070,13 @@ export class PaymentsService {
           `Automated hold release failed for payment #${paymentId.toString()}; payment remains FAILED for retry: ${releaseError instanceof Error ? releaseError.message : 'unknown error'}`,
         );
         finalPayment = await this.loadPaymentDetailOrThrow(paymentId);
+        await this.notifyCustomerPaymentOutcome(
+          payerUser,
+          finalPayment,
+          `PayLink payment ${finalPayment.paymentReference} failed (${refusalReason}). Refund release is queued for recovery.`,
+          NOTIFICATION_EVENT_TYPES.PAYMENT_FAILED,
+        );
       }
-
-      await this.notifyCustomerPaymentOutcome(
-        payerUser,
-        finalPayment,
-        finalPayment.status === PaymentStatus.REFUNDED
-          ? `PayLink payment ${finalPayment.paymentReference} failed (${refusalReason}). Held funds (${totalAmount} EGP) were returned to your available balance.`
-          : `PayLink payment ${finalPayment.paymentReference} failed (${refusalReason}). Refund release is queued for recovery.`,
-      );
 
       return {
         payment: mapPaymentToDto(finalPayment),
@@ -1107,14 +1126,18 @@ export class PaymentsService {
         tx,
       );
 
-      return this.loadPaymentDetailOrThrow(paymentId, tx);
-    });
+      const loadedUnknown = await this.loadPaymentDetailOrThrow(paymentId, tx);
 
-    await this.notifyCustomerPaymentOutcome(
-      payerUser,
-      unknownPayment,
-      `PayLink payment ${unknownPayment.paymentReference} is processing. Final status is pending confirmation from ${biller.name}.`,
-    );
+      await this.notifyCustomerPaymentOutcome(
+        payerUser,
+        loadedUnknown,
+        `PayLink payment ${loadedUnknown.paymentReference} is processing. Final status is pending confirmation from ${biller.name}.`,
+        NOTIFICATION_EVENT_TYPES.PAYMENT_UNKNOWN,
+        tx,
+      );
+
+      return loadedUnknown;
+    });
 
     return {
       payment: mapPaymentToDto(unknownPayment),
@@ -1129,6 +1152,7 @@ export class PaymentsService {
     actorType: ActorType,
     actorUserId: bigint | null,
     ipAddress?: string | null,
+    notifyRecipient?: UserProfileDto,
   ): Promise<PaymentWithRelations> {
     return this.prisma.runInTransaction(async (tx) => {
       const payment = await this.loadPaymentDetailOrThrow(paymentId, tx);
@@ -1173,7 +1197,22 @@ export class PaymentsService {
         tx,
       );
 
-      return this.loadPaymentDetailOrThrow(paymentId, tx);
+      const refundedPayment = await this.loadPaymentDetailOrThrow(
+        paymentId,
+        tx,
+      );
+
+      if (notifyRecipient) {
+        await this.notifyCustomerPaymentOutcome(
+          notifyRecipient,
+          refundedPayment,
+          `PayLink payment ${refundedPayment.paymentReference} failed (${reason}). Held funds (${totalAmount} EGP) were returned to your available balance.`,
+          NOTIFICATION_EVENT_TYPES.PAYMENT_REFUNDED,
+          tx,
+        );
+      }
+
+      return refundedPayment;
     });
   }
 

@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   NotificationChannel,
   NotificationStatus,
@@ -7,49 +8,44 @@ import {
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import type { PrismaTransactionClient } from '../../../prisma/prisma.types.js';
+import { NotificationAdapterRegistry } from './adapters/notification-adapter.registry.js';
+import {
+  normalizeNotificationError,
+  validateNotificationDestination,
+} from './adapters/notification-error.util.js';
 import {
   NOTIFICATION_ADAPTERS,
   type NotificationAdapter,
   type OutboundNotificationPayload,
 } from './interfaces/notification-adapter.interface.js';
+import {
+  ALL_NOTIFICATION_EVENT_TYPES,
+  NOTIFICATION_EVENT_TYPES,
+  type NotificationBrokerMessage,
+  type NotificationOutboxPayload,
+} from './interfaces/notification-events.interface.js';
+import {
+  computeNextNotificationRetryTransition,
+  DEFAULT_MAX_NOTIFICATION_RETRIES,
+  DEFAULT_NOTIFICATION_RETRY_BASE_DELAY_MS,
+} from './policy/notification-retry.policy.js';
+import { NotificationTemplateEngine } from './templates/notification-template.engine.js';
 
-export const NOTIFICATION_DISPATCH_EVENT_TYPE =
-  'notification.dispatch.requested';
-export const DEFAULT_MAX_NOTIFICATION_RETRIES = 3;
-export const DEFAULT_RETRY_BASE_DELAY_MS = 1_000;
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_PATTERN = /^\+?[0-9]{7,20}$/;
-
-function normalizeProviderError(error: unknown): string {
-  if (error instanceof Error) {
-    return (error.message || error.name).slice(0, 500);
-  }
-  if (typeof error === 'string') {
-    return error.slice(0, 500);
-  }
-  try {
-    return JSON.stringify(error).slice(0, 500);
-  } catch {
-    return 'Unknown notification provider error';
-  }
-}
-
-function validateDestination(
-  channel: NotificationChannel,
-  destination: string,
-): string | null {
-  const trimmed = destination.trim();
-  if (!trimmed) {
-    return `Empty ${channel} destination`;
-  }
-  if (channel === NotificationChannel.SMS && !PHONE_PATTERN.test(trimmed)) {
-    return `Invalid SMS phone destination: "${trimmed}"`;
-  }
-  if (channel === NotificationChannel.EMAIL && !EMAIL_PATTERN.test(trimmed)) {
-    return `Invalid EMAIL destination: "${trimmed}"`;
-  }
-  return null;
+export interface NotificationDeliveryRecord {
+  readonly id: bigint;
+  readonly userId: bigint;
+  readonly paymentId: bigint | null;
+  readonly outboxEventId: bigint | null;
+  readonly channel: NotificationChannel;
+  readonly destination: string;
+  readonly messageBody: string;
+  readonly status: NotificationStatus;
+  readonly retryCount: number;
+  readonly nextRetryAt: Date | null;
+  readonly lastError: string | null;
+  readonly sentAt: Date | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
 }
 
 /**
@@ -58,15 +54,12 @@ function validateDestination(
  * Primary models: notifications, outbox_events.
  * Invariant: Outbox event inserts participate in `tx` for atomicity, while
  * outbound gateway delivery failures never fail or roll back a payment.
- *
- * Retry policy (BR-NOT-01 / FR-23):
- * 1 initial delivery attempt + up to 3 automatic retries with exponential backoff
- * (`baseDelayMs * 2^(retry-1)`). After retry #3 fails, status becomes `UNDELIVERED`.
  */
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
-  private readonly adapters: NotificationAdapter[];
+  private readonly adapterRegistry: NotificationAdapterRegistry;
+  private readonly templateEngine: NotificationTemplateEngine;
   private readonly maxRetries: number;
   private readonly retryBaseDelayMs: number;
 
@@ -75,12 +68,27 @@ export class NotificationsService {
     @Optional()
     @Inject(NOTIFICATION_ADAPTERS)
     adapters?: NotificationAdapter[],
+    @Optional() adapterRegistry?: NotificationAdapterRegistry,
+    @Optional() templateEngine?: NotificationTemplateEngine,
+    @Optional() configService?: ConfigService,
   ) {
-    this.adapters = adapters ?? [];
-    this.maxRetries = DEFAULT_MAX_NOTIFICATION_RETRIES;
-    this.retryBaseDelayMs = DEFAULT_RETRY_BASE_DELAY_MS;
+    this.adapterRegistry =
+      adapterRegistry ?? new NotificationAdapterRegistry(adapters ?? []);
+    this.templateEngine = templateEngine ?? new NotificationTemplateEngine();
+    this.maxRetries =
+      configService?.get<number>('NOTIFICATION_MAX_RETRIES') ??
+      DEFAULT_MAX_NOTIFICATION_RETRIES;
+    this.retryBaseDelayMs =
+      configService?.get<number>('NOTIFICATION_RETRY_BASE_DELAY_MS') ??
+      DEFAULT_NOTIFICATION_RETRY_BASE_DELAY_MS;
   }
 
+  /**
+   * Durably enqueues an outbound notification into `outbox_events`.
+   * When `tx` is supplied, the outbox row commits/rolls back atomically with
+   * the caller's payment or financial transaction. External providers are NEVER
+   * invoked here.
+   */
   async enqueueNotification(
     payload: OutboundNotificationPayload,
     tx?: PrismaTransactionClient,
@@ -89,13 +97,38 @@ export class NotificationsService {
     const aggregateType = payload.paymentId ? 'Payment' : 'User';
     const aggregateId = payload.paymentId ?? payload.recipientUserId;
 
-    const eventPayload = {
+    let messageBody = payload.messageBody;
+    let subject = payload.subject;
+    if (payload.templateKey) {
+      const rendered = this.templateEngine.render(
+        payload.templateKey,
+        payload.channel,
+        payload.templateVariables ?? {},
+      );
+      if (!messageBody.trim()) {
+        messageBody = rendered.body;
+      }
+      if (!subject && rendered.subject) {
+        subject = rendered.subject;
+      }
+    }
+
+    const eventType =
+      payload.eventType ??
+      NOTIFICATION_EVENT_TYPES.NOTIFICATION_DISPATCH_REQUESTED;
+
+    const eventPayload: NotificationOutboxPayload = {
       recipientUserId: payload.recipientUserId.toString(),
       paymentId: payload.paymentId ? payload.paymentId.toString() : null,
       channel: payload.channel,
       destination: payload.destination.trim(),
-      messageBody: payload.messageBody,
-      eventType: payload.eventType ?? NOTIFICATION_DISPATCH_EVENT_TYPE,
+      messageBody,
+      ...(subject ? { subject } : {}),
+      eventType,
+      ...(payload.templateKey ? { templateKey: payload.templateKey } : {}),
+      ...(payload.templateVariables
+        ? { templateVariables: payload.templateVariables }
+        : {}),
       ...(payload.idempotencyKey
         ? { idempotencyKey: payload.idempotencyKey }
         : {}),
@@ -105,43 +138,125 @@ export class NotificationsService {
       data: {
         aggregateType,
         aggregateId,
-        eventType: payload.eventType ?? NOTIFICATION_DISPATCH_EVENT_TYPE,
+        eventType,
         payload: eventPayload as unknown as Prisma.InputJsonValue,
         status: OutboxEventStatus.PENDING,
       },
     });
   }
 
-  async processPendingRetries(now: Date = new Date()): Promise<void> {
-    // 1. Materialize pending notification outbox events idempotently
+  /**
+   * Idempotently handles a consumed broker message (invoked by
+   * `PaymentNotificationObserver`). Duplicate event delivery for the same
+   * `(outboxEventId, channel)` never creates duplicate notification rows and
+   * never re-dispatches already `SENT` or `UNDELIVERED` notifications.
+   */
+  async handleConsumedOutboxEvent(
+    message: NotificationBrokerMessage,
+    now: Date = new Date(),
+  ): Promise<NotificationDeliveryRecord> {
+    const outboxEventId = BigInt(message.outboxEventId);
+    const data = message.payload;
+    const channel = data.channel;
+
+    const existing = await this.prisma.notification.findFirst({
+      where: {
+        outboxEventId,
+        channel,
+      },
+    });
+
+    if (existing) {
+      if (
+        existing.status === NotificationStatus.SENT ||
+        existing.status === NotificationStatus.UNDELIVERED
+      ) {
+        return existing;
+      }
+      if (
+        existing.nextRetryAt &&
+        existing.nextRetryAt.getTime() > now.getTime()
+      ) {
+        return existing;
+      }
+      return this.attemptDelivery(existing, data.subject, now);
+    }
+
+    let messageBody = data.messageBody ?? '';
+    let subject = data.subject;
+    if (data.templateKey && !messageBody.trim()) {
+      const rendered = this.templateEngine.render(
+        data.templateKey,
+        channel,
+        data.templateVariables ?? {},
+      );
+      messageBody = rendered.body;
+      subject = subject ?? rendered.subject;
+    }
+
+    const created = await this.prisma.notification.create({
+      data: {
+        userId: BigInt(String(data.recipientUserId)),
+        paymentId: data.paymentId ? BigInt(String(data.paymentId)) : null,
+        outboxEventId,
+        channel,
+        destination: String(data.destination ?? '').trim(),
+        messageBody,
+        status: NotificationStatus.PENDING,
+        retryCount: 0,
+      },
+    });
+
+    return this.attemptDelivery(created, subject, now);
+  }
+
+  /**
+   * Processes due `PENDING` / `FAILED` notifications and retries failed
+   * deliveries with exponential backoff up to `maxRetries` (default 3) before
+   * marking them `UNDELIVERED`.
+   *
+   * Also materializes any directly-pending notification `outbox_events` if a
+   * caller invokes `processPendingRetries()` without running `OutboxRelayService`
+   * first (preserving backwards compatibility with direct unit/scheduler calls).
+   */
+  async processPendingRetries(now: Date = new Date()): Promise<number> {
+    // 1. Materialize any unpublished notification outbox events idempotently
     const pendingEvents = await this.prisma.outboxEvent.findMany({
       where: {
         status: OutboxEventStatus.PENDING,
-        eventType: NOTIFICATION_DISPATCH_EVENT_TYPE,
+        eventType: { in: Array.from(ALL_NOTIFICATION_EVENT_TYPES) },
       },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: 100,
     });
 
     for (const event of pendingEvents) {
-      const data = event.payload as Record<string, unknown>;
-      const channel = data.channel as NotificationChannel;
+      const data = event.payload as unknown as NotificationOutboxPayload;
       const existing = await this.prisma.notification.findFirst({
         where: {
           outboxEventId: event.id,
-          channel,
+          channel: data.channel,
         },
       });
 
       if (!existing) {
+        let messageBody = data.messageBody ?? '';
+        if (data.templateKey && !messageBody.trim()) {
+          messageBody = this.templateEngine.render(
+            data.templateKey,
+            data.channel,
+            data.templateVariables ?? {},
+          ).body;
+        }
+
         await this.prisma.notification.create({
           data: {
             userId: BigInt(String(data.recipientUserId)),
             paymentId: data.paymentId ? BigInt(String(data.paymentId)) : null,
             outboxEventId: event.id,
-            channel,
-            destination: String(data.destination ?? ''),
-            messageBody: String(data.messageBody ?? ''),
+            channel: data.channel,
+            destination: String(data.destination ?? '').trim(),
+            messageBody,
             status: NotificationStatus.PENDING,
             retryCount: 0,
           },
@@ -157,7 +272,7 @@ export class NotificationsService {
       });
     }
 
-    // 2. Dispatch due PENDING / FAILED notifications
+    // 2. Process due PENDING / FAILED notifications
     const dueNotifications = await this.prisma.notification.findMany({
       where: {
         status: {
@@ -170,29 +285,32 @@ export class NotificationsService {
     });
 
     for (const notification of dueNotifications) {
-      await this.attemptDelivery(notification, now);
+      await this.attemptDelivery(notification, undefined, now);
     }
+
+    return dueNotifications.length;
+  }
+
+  async findByPaymentId(
+    paymentId: bigint,
+  ): Promise<NotificationDeliveryRecord[]> {
+    return this.prisma.notification.findMany({
+      where: { paymentId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
   }
 
   private async attemptDelivery(
-    notification: {
-      id: bigint;
-      userId: bigint;
-      paymentId: bigint | null;
-      channel: NotificationChannel;
-      destination: string;
-      messageBody: string;
-      status: NotificationStatus;
-      retryCount: number;
-    },
+    notification: NotificationDeliveryRecord,
+    subject: string | undefined,
     now: Date,
-  ): Promise<void> {
-    const validationError = validateDestination(
+  ): Promise<NotificationDeliveryRecord> {
+    const validationError = validateNotificationDestination(
       notification.channel,
       notification.destination,
     );
     if (validationError) {
-      await this.prisma.notification.update({
+      return this.prisma.notification.update({
         where: { id: notification.id },
         data: {
           status: NotificationStatus.UNDELIVERED,
@@ -200,15 +318,14 @@ export class NotificationsService {
           lastError: validationError,
         },
       });
-      return;
     }
 
-    const adapter = this.adapters.find((a) => a.supports(notification.channel));
+    const adapter = this.adapterRegistry.resolve(notification.channel);
     let delivered = false;
-    let failureMessage: string | null = null;
+    let normalizedErrorMessage: string | null = null;
+    let retryable = true;
 
     if (!adapter) {
-      // Fallback when no adapter is registered
       delivered = true;
     } else {
       try {
@@ -218,18 +335,24 @@ export class NotificationsService {
           channel: notification.channel,
           destination: notification.destination,
           messageBody: notification.messageBody,
+          ...(subject ? { subject } : {}),
         });
         if (!delivered) {
-          failureMessage = `${notification.channel} provider returned unsuccessful delivery status`;
+          normalizedErrorMessage = `${notification.channel} provider returned unsuccessful delivery status`;
         }
       } catch (error) {
         delivered = false;
-        failureMessage = normalizeProviderError(error);
+        const normalized = normalizeNotificationError(
+          error,
+          notification.channel,
+        );
+        normalizedErrorMessage = `${normalized.code}: ${normalized.message}`;
+        retryable = normalized.retryable;
       }
     }
 
     if (delivered) {
-      await this.prisma.notification.update({
+      return this.prisma.notification.update({
         where: { id: notification.id },
         data: {
           status: NotificationStatus.SENT,
@@ -238,41 +361,40 @@ export class NotificationsService {
           lastError: null,
         },
       });
-      return;
     }
 
-    // Delivery failed: check if retries remain (1 initial + maxRetries automatic retries)
-    const nextRetryNumber =
-      notification.status === NotificationStatus.PENDING
-        ? 1
-        : notification.retryCount + 1;
-
-    if (nextRetryNumber > this.maxRetries) {
-      this.logger.warn(
-        `Notification #${notification.id.toString()} (${notification.channel}) exhausted ${this.maxRetries} retries; marking UNDELIVERED`,
-      );
-      await this.prisma.notification.update({
+    if (!retryable) {
+      return this.prisma.notification.update({
         where: { id: notification.id },
         data: {
           status: NotificationStatus.UNDELIVERED,
-          retryCount: this.maxRetries,
           nextRetryAt: null,
-          lastError: failureMessage ?? 'Provider delivery failed',
+          lastError: normalizedErrorMessage ?? 'Permanent provider error',
         },
       });
-      return;
     }
 
-    const delayMs = this.retryBaseDelayMs * Math.pow(2, nextRetryNumber - 1);
-    const nextRetryAt = new Date(now.getTime() + delayMs);
+    const transition = computeNextNotificationRetryTransition({
+      currentStatus: notification.status,
+      currentRetryCount: notification.retryCount,
+      maxRetries: this.maxRetries,
+      baseDelayMs: this.retryBaseDelayMs,
+      now,
+    });
 
-    await this.prisma.notification.update({
+    if (transition.exhausted) {
+      this.logger.warn(
+        `Notification #${notification.id.toString()} (${notification.channel}) exhausted ${this.maxRetries} retries; marking UNDELIVERED`,
+      );
+    }
+
+    return this.prisma.notification.update({
       where: { id: notification.id },
       data: {
-        status: NotificationStatus.FAILED,
-        retryCount: nextRetryNumber,
-        nextRetryAt,
-        lastError: failureMessage ?? 'Provider delivery failed',
+        status: transition.status,
+        retryCount: transition.retryCount,
+        nextRetryAt: transition.nextRetryAt,
+        lastError: normalizedErrorMessage ?? 'Provider delivery failed',
       },
     });
   }

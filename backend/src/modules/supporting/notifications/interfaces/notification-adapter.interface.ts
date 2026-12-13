@@ -1,4 +1,5 @@
 import type { NotificationChannel } from '../../../../common/enums/domain.enums.js';
+import type { NotificationTemplateKey } from './notification-events.interface.js';
 
 export const NOTIFICATION_ADAPTERS = Symbol('NOTIFICATION_ADAPTERS');
 
@@ -11,11 +12,15 @@ export interface OutboundNotificationPayload {
   readonly channel: NotificationChannel;
   readonly destination: string;
   readonly messageBody: string;
+  readonly subject?: string;
   readonly eventType?: string;
+  readonly templateKey?: NotificationTemplateKey;
+  readonly templateVariables?: Record<string, string>;
   readonly idempotencyKey?: string;
 }
 
 export interface NotificationAdapter {
+  readonly providerName?: string;
   supports(channel: NotificationChannel): boolean;
   send(payload: OutboundNotificationPayload): Promise<boolean>;
 }
