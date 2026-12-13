@@ -48,6 +48,7 @@ describe('UsersService', () => {
         count: vi.fn(),
         create: vi.fn(),
         update: vi.fn(),
+        updateMany: vi.fn(),
         delete: vi.fn(),
       },
       wallet: {
@@ -327,5 +328,116 @@ describe('UsersService', () => {
     ).rejects.toMatchObject({
       code: DomainErrorCode.FORBIDDEN,
     });
+  });
+
+  it('applies VELOCITY_BLOCKED atomically with audit record and never downgrades MANUALLY_BLOCKED', async () => {
+    const { service, tx, auditService } = createHarness();
+    const blockedUntil = new Date('2026-12-07T00:10:00.000Z');
+
+    tx.user.findUnique
+      .mockResolvedValueOnce(makeDbRow({ id: 10n, status: AccountStatus.ACTIVE }))
+      .mockResolvedValueOnce(
+        makeDbRow({
+          id: 10n,
+          status: AccountStatus.VELOCITY_BLOCKED,
+          velocityBlockedUntil: blockedUntil,
+        }),
+      );
+    tx.user.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    const blocked = await service.applyVelocityBlock(
+      10n,
+      blockedUntil,
+      'More than 5 payment attempts within 60 seconds',
+    );
+
+    expect(blocked?.status).toBe(AccountStatus.VELOCITY_BLOCKED);
+    expect(blocked?.velocityBlockedUntil?.toISOString()).toBe(
+      blockedUntil.toISOString(),
+    );
+    expect(tx.user.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 10n,
+          deletedAt: null,
+          status: {
+            in: [AccountStatus.ACTIVE, AccountStatus.VELOCITY_BLOCKED],
+          },
+        }),
+      }),
+    );
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorUserId: null,
+        action: 'USER_VELOCITY_BLOCKED',
+        entityType: 'User',
+        entityId: 10n,
+      }),
+      tx,
+    );
+
+    // If account is MANUALLY_BLOCKED, conditional updateMany matches 0 rows and writes no velocity audit
+    tx.user.findUnique
+      .mockResolvedValueOnce(
+        makeDbRow({ id: 11n, status: AccountStatus.MANUALLY_BLOCKED }),
+      )
+      .mockResolvedValueOnce(
+        makeDbRow({ id: 11n, status: AccountStatus.MANUALLY_BLOCKED }),
+      );
+    tx.user.updateMany.mockResolvedValueOnce({ count: 0 });
+    auditService.record.mockClear();
+
+    const untouched = await service.applyVelocityBlock(
+      11n,
+      blockedUntil,
+      'Velocity attempt on manually blocked user',
+    );
+    expect(untouched?.status).toBe(AccountStatus.MANUALLY_BLOCKED);
+    expect(auditService.record).not.toHaveBeenCalled();
+  });
+
+  it('clears expired VELOCITY_BLOCKED atomically with audit record while never clearing MANUALLY_BLOCKED', async () => {
+    const { service, tx, auditService } = createHarness();
+    const expiredAt = new Date('2026-12-06T23:55:00.000Z');
+
+    tx.user.findUnique
+      .mockResolvedValueOnce(
+        makeDbRow({
+          id: 10n,
+          status: AccountStatus.VELOCITY_BLOCKED,
+          velocityBlockedUntil: expiredAt,
+        }),
+      )
+      .mockResolvedValueOnce(
+        makeDbRow({
+          id: 10n,
+          status: AccountStatus.ACTIVE,
+          velocityBlockedUntil: null,
+        }),
+      );
+    tx.user.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    const unblocked = await service.clearExpiredVelocityBlock(10n, now);
+
+    expect(unblocked?.status).toBe(AccountStatus.ACTIVE);
+    expect(unblocked?.velocityBlockedUntil).toBeNull();
+    expect(tx.user.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 10n,
+          deletedAt: null,
+          status: AccountStatus.VELOCITY_BLOCKED,
+        }),
+      }),
+    );
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorUserId: null,
+        action: 'USER_VELOCITY_BLOCK_EXPIRED',
+        entityType: 'User',
+        entityId: 10n,
+      }),
+      tx,
+    );
   });
 });

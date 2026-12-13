@@ -14,6 +14,7 @@
 | 2026-12-11 | Shimaa | Phase 2 Implementation (AuditModule) | Antigravity – Gemini (High) | [AuditModule TDD Implementation Prompt](#prompt-08) | Inspected repository, schema, migrations, and all 10 caller services; implemented `AuditModule` using strict Red → Green → Refactor TDD (`AuditService`, `AuditController`, `ListAuditLogsQueryDto`, `audit-sanitizer.util`), additive PostgreSQL `trg_audit_logs_immutable` migration, `IdentityAuditBridge` direct propagation, and real PostgreSQL 17 E2E tests. | Fixed |
 | 2026-12-12 | Ahmed | Phase 2 Implementation (ReconciliationModule) | Antigravity – Gemini | [ReconciliationModule TDD Implementation Prompt](#prompt-reconciliation) | Inspected schema/migrations, `ReconciliationModule` stubs, `PaymentsService`/`PaymentStateMachine`, `NetCoAdapter`, and Support RBAC; applied strict Red → Green → Refactor TDD for Hard Case #7 (PAID vs FAILED), extracted provider-boundary CSV parsers, pure matching/classification engine, safe storage port, event consumer/outbox contracts, Support/Admin REST API, and PostgreSQL 17 E2E tests (91.44% line coverage). | Fixed |
 | 2026-12-12 | Ahmed | Phase 2 Implementation (Biller Runtime & Mock Servers) | Antigravity – Gemini (Medium) | [Biller Runtime & Mock Servers TDD Prompt](#prompt-09) | Inspected `main` (verifying existing adapters, factory, DEF-02, DEF-03, and DEF-07), applied Red → Green → Refactor TDD for transient 5xx/network normalization, AquaCo SOAP/XML fields & fault codes, TopUpNet `PENDING`/callbackUrl, and biller env validation; built runnable deterministic ElectroCo/AquaCo/TopUpNet mock servers with Docker Compose healthchecks and real PostgreSQL 17 E2E tests. | Fixed |
+| 2026-12-12 | Shimaa | Phase 2 Implementation (FraudModule) | Antigravity – Gemini (High) | [FraudModule TDD Implementation Prompt](#prompt-10) | Inspected schema, `UsersService`, `LimitsService`, `PaymentsService`, `WalletsService`, `LedgerService`, and `FraudModule` stubs; applied strict Red → Green → Refactor TDD for 5-in-60s velocity blocking, refactored into a concurrency-safe 4-step Chain of Responsibility (`AccountStatus` → `SinglePaymentLimit` → `RollingDailyLimit` → `VelocityLimit`), wired `PaymentsService` inside wallet-locked `tx`, and verified 91.11% line coverage plus 10/10 PostgreSQL 17 E2E suites (77 tests). | Fixed |
 
 ---
 
@@ -849,4 +850,32 @@ Requirements:
   3. **Fixed (E2E test DTOs & real velocity protection):** Initial `biller-mock-servers.e2e-spec.ts` draft used non-whitelisted DTO fields (`cardExpiry`, `displayOrder`, `reason` instead of `rationale`) and ran 7 payments under one customer account, tripping PayLink's real 5-payments-per-60s velocity rule (`FR-19`). Fixed DTO payloads to match existing contracts (`CreateBillInquiryDto.billReference`, `UpdateBillerStatusDto.rationale`, `percentageRate: '1.50'`) and used a second customer account for the async TopUpNet + Hard Case #8 flows.
   4. **Fixed (TypeScript `rootDir` isolation for `mock-billers/`):** Used runtime `pathToFileURL` dynamic imports in `biller-mock-servers.e2e-spec.ts` instead of static relative imports outside `backend/` so `backend/tsconfig.json` (`rootDir: "."`) compiles cleanly with zero errors.
 - **Final Result:** `db:validate`, `typecheck`, `lint`, `build`, 36/36 unit test files (211 tests), 8/8 real PostgreSQL 17 E2E suites (63 tests), and `docker compose config` all passed with separate RED/GREEN/REFACTOR commits.
+- **Final Verdict:** Fixed.
+
+---
+
+### Prompt 10 — FraudModule TDD Implementation
+<a id="prompt-10"></a>
+<details>
+<summary>Show Prompt 10 — FraudModule TDD Implementation</summary>
+
+Implement only PayLink's `FraudModule` for Shimaa strictly according to the Student Project Brief, `SHIMAA_FRAUD_MODULE_GUIDE.md`, `PROJECT_STATUS_AND_ENHANCEMENTS.md`, `docs/requirements.md` (`FR-18`, `FR-19`, `UC-09`, `BR-PAY-01..02`, `BR-FRD-01`), `docs/backend/MODULE_CONTRACTS.md`, and `backend/prisma/schema.prisma`.
+Requirements:
+- Inspect schema, `UsersService`, `LimitsService`, `PaymentsService`, `WalletsService`, `LedgerService` wallet locking, and existing `FraudModule` stubs before coding; do not invent schema fields, enums, or scheduler logic.
+- Implement checks in exact order: Account Status -> Single-Payment Limit -> Rolling 24-hour Tier Limit -> Velocity 5-in-60s (`VELOCITY_BLOCKED` for 10 minutes with safe automatic expiry that never clears `MANUALLY_BLOCKED`).
+- Apply Chain of Responsibility if justified, preserve Ledger ascending wallet lock order and transactional atomicity so concurrent requests cannot bypass limits or leave `INITIATED` payments/holds.
+- Follow genuine RED -> GREEN -> REFACTOR TDD with separate Git commits for velocity blocking, add boundary and PostgreSQL concurrency tests, and update documentation and TDD evidence.
+
+</details>
+
+### Record 06 — FraudModule TDD, Concurrency Velocity Counting, Singleton Chain Safety & Atomic User Status Decisions
+- **Related Entry:** Prompt Log Entry 10 (`2026-12-12`, Shimaa).
+- **Initial Prompt:** Prompt 10 — FraudModule TDD Implementation.
+- **Actual Decisions & Fixes Made During Implementation:**
+  1. **Accepted (Zero schema migrations):** Pre-implementation inspection confirmed `users.status` (`ACTIVE`, `VELOCITY_BLOCKED`, `MANUALLY_BLOCKED`, `DEACTIVATED`), `users.velocity_blocked_until`, `limit_configurations`, `payments` indexes, and `audit_logs` already support all FR-18/FR-19 requirements safely without modifying or adding migrations.
+  2. **Rejected (Counting sibling `INITIATED` rows via `id < currentPaymentId` under concurrency):** Osama's temporary fallback counted `{ id: { lt: paymentId } }` alongside non-`INITIATED` rows. Analysis showed that if 6 concurrent requests acquire the payer wallet `FOR UPDATE` lock in reverse ID order (`106` first), counting sibling `INITIATED` rows would prematurely velocity-block all 6 requests (0 succeed instead of 5). Fixed in `VelocityLimitFraudCheck` to count strictly evaluated attempts (`status != INITIATED`) inside the wallet-locked transaction so 7 concurrent requests deterministically yield 5 `COMPLETED` and 2 `VELOCITY_BLOCKED` (`REJECTED`) regardless of lock order.
+  3. **Rejected (Mutating `setNext()` on singleton handlers per request):** Re-wiring a shared `AccountStatusFraudCheck` singleton between `evaluatePaymentEligibility` (4-step chain) and `evaluateVelocityWindow` (2-step chain) per request would race under concurrent traffic. Fixed by wiring two immutable handler pipelines once in `FraudService`'s constructor.
+  4. **Fixed (Preventing `MANUALLY_BLOCKED` clobbering & preserving atomic audit logs):** Routed velocity block application and expiry through conditional `UsersService.applyVelocityBlock` (`WHERE status IN ('ACTIVE', 'VELOCITY_BLOCKED')`) and `UsersService.clearExpiredVelocityBlock` (`WHERE status = 'VELOCITY_BLOCKED' AND (velocity_blocked_until IS NULL OR velocity_blocked_until <= now)`) inside `tx`, writing `USER_VELOCITY_BLOCKED` / `USER_VELOCITY_BLOCK_EXPIRED` audit logs atomically while guaranteeing velocity expiry can never clear `MANUALLY_BLOCKED` or `DEACTIVATED`.
+  5. **Fixed (Vitest timeout on `app.module.spec.ts` in Docker bind-mount):** Running `app.module.spec.ts` with the default 5s timeout timed out at 5018ms when dynamically importing the full NestJS DI graph inside `node:26-alpine`; verified cleanly with `--testTimeout=15000` / `--testTimeout=20000` matching `AUDIT_MODULE_TDD_EVIDENCE.md`.
+- **Final Result:** `db:validate`, `db:migrate:deploy`, `typecheck`, `lint`, `build`, 44/44 unit test files (271 tests, 91.11% line coverage on `FraudModule`), and 10/10 real PostgreSQL 17 E2E suites (77 tests, including 6/6 in `test/fraud.e2e-spec.ts`) all passed with separate RED/GREEN/REFACTOR/integration commits.
 - **Final Verdict:** Fixed.

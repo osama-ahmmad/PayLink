@@ -926,6 +926,162 @@ export class UsersService {
   }
 
   /**
+   * Atomically applies a temporary velocity block (FR-19, BR-FRD-01, UC-09).
+   *
+   * Conditional update ensures an independent `MANUALLY_BLOCKED` or
+   * `DEACTIVATED` status is NEVER downgraded to an auto-expiring velocity block.
+   */
+  async applyVelocityBlock(
+    userId: bigint,
+    blockedUntil: Date,
+    rationale: string,
+    tx?: PrismaTransactionClient,
+    ipAddress?: string | null,
+  ): Promise<UserProfileDto | null> {
+    const execute = async (
+      client: PrismaTransactionClient,
+    ): Promise<UserProfileDto | null> => {
+      const existing = await client.user.findUnique({
+        where: { id: userId },
+        select: USER_PROFILE_SELECT,
+      });
+      if (!existing) {
+        return null;
+      }
+
+      const updated = await client.user.updateMany({
+        where: {
+          id: userId,
+          deletedAt: null,
+          status: {
+            in: [AccountStatus.ACTIVE, AccountStatus.VELOCITY_BLOCKED],
+          },
+        },
+        data: {
+          status: AccountStatus.VELOCITY_BLOCKED,
+          velocityBlockedUntil: blockedUntil,
+        },
+      });
+
+      if (updated.count === 1) {
+        await recordIdentityAudit(
+          this.auditService,
+          {
+            actorUserId: null,
+            actorType: ActorType.SYSTEM,
+            action: 'USER_VELOCITY_BLOCKED',
+            entityType: 'User',
+            entityId: userId,
+            beforeState: {
+              status: existing.status,
+              velocityBlockedUntil:
+                existing.velocityBlockedUntil?.toISOString() ?? null,
+            },
+            afterState: {
+              status: AccountStatus.VELOCITY_BLOCKED,
+              velocityBlockedUntil: blockedUntil.toISOString(),
+            },
+            rationale,
+            ipAddress: ipAddress ?? null,
+          },
+          client,
+        );
+      }
+
+      const refreshed = await client.user.findUnique({
+        where: { id: userId },
+        select: USER_PROFILE_SELECT,
+      });
+      return refreshed ? mapUserToProfile(refreshed) : null;
+    };
+
+    if (tx) {
+      return execute(tx);
+    }
+    return this.prisma.runInTransaction(execute);
+  }
+
+  /**
+   * Automatically clears an expired `VELOCITY_BLOCKED` lock back to `ACTIVE`
+   * (FR-19, BR-FRD-01, UC-09).
+   *
+   * Conditional `WHERE status = 'VELOCITY_BLOCKED'` guarantees that an
+   * independent `MANUALLY_BLOCKED` or `DEACTIVATED` account is NEVER cleared
+   * by velocity expiry, even under concurrent administrative actions.
+   */
+  async clearExpiredVelocityBlock(
+    userId: bigint,
+    now: Date,
+    tx?: PrismaTransactionClient,
+    ipAddress?: string | null,
+  ): Promise<UserProfileDto | null> {
+    const execute = async (
+      client: PrismaTransactionClient,
+    ): Promise<UserProfileDto | null> => {
+      const existing = await client.user.findUnique({
+        where: { id: userId },
+        select: USER_PROFILE_SELECT,
+      });
+      if (!existing) {
+        return null;
+      }
+
+      const updated = await client.user.updateMany({
+        where: {
+          id: userId,
+          deletedAt: null,
+          status: AccountStatus.VELOCITY_BLOCKED,
+          OR: [
+            { velocityBlockedUntil: null },
+            { velocityBlockedUntil: { lte: now } },
+          ],
+        },
+        data: {
+          status: AccountStatus.ACTIVE,
+          velocityBlockedUntil: null,
+        },
+      });
+
+      if (updated.count === 1) {
+        await recordIdentityAudit(
+          this.auditService,
+          {
+            actorUserId: null,
+            actorType: ActorType.SYSTEM,
+            action: 'USER_VELOCITY_BLOCK_EXPIRED',
+            entityType: 'User',
+            entityId: userId,
+            beforeState: {
+              status: existing.status,
+              velocityBlockedUntil:
+                existing.velocityBlockedUntil?.toISOString() ?? null,
+            },
+            afterState: {
+              status: AccountStatus.ACTIVE,
+              velocityBlockedUntil: null,
+            },
+            rationale:
+              'Automated 10-minute velocity block expired and account payment rights were restored',
+            ipAddress: ipAddress ?? null,
+          },
+          client,
+        );
+      }
+
+      const refreshed = await client.user.findUnique({
+        where: { id: userId },
+        select: USER_PROFILE_SELECT,
+      });
+      return refreshed ? mapUserToProfile(refreshed) : null;
+    };
+
+    if (tx) {
+      return execute(tx);
+    }
+    return this.prisma.runInTransaction(execute);
+  }
+
+  /**
    * Soft-deletes / deactivates a user account without physically deleting the
    * row, preserving all financial, ledger, KYC, and audit history (APR-03, DEC-07).
    */

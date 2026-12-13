@@ -490,16 +490,21 @@ export class PaymentsService {
     billAmount: DecimalAmountString,
     now: Date,
     tx?: PrismaTransactionClient,
+    ipAddress?: string | null,
   ): Promise<void> {
-    this.assertAccountEligibleForPayment(payerUser, now);
-
     let fraudServiceAvailable = true;
     try {
       await this.fraudService.evaluatePaymentEligibility(
         payerUser.id,
         billAmount,
+        {
+          payerWalletId,
+          currentPaymentId: paymentId,
+          now,
+          tx,
+          ipAddress,
+        },
       );
-      await this.fraudService.evaluateVelocityWindow(payerUser.id);
     } catch (error) {
       if (error instanceof NotImplementedException) {
         fraudServiceAvailable = false;
@@ -509,6 +514,7 @@ export class PaymentsService {
     }
 
     if (!fraudServiceAvailable) {
+      this.assertAccountEligibleForPayment(payerUser, now);
       // Fallback to Shimaa's live LimitsService + payment-table rolling 24h & velocity
       // checks inside the caller's wallet-locked transaction without mutating `users`.
       const db = tx ?? this.prisma;
@@ -646,6 +652,7 @@ export class PaymentsService {
             billAmount,
             now,
             tx,
+            ipAddress,
           );
         } catch (error) {
           rejectionError = error;
