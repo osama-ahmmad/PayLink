@@ -546,13 +546,14 @@ export class WalletsService {
         };
       }
 
-      const [clearingAccount, walletAccounts] = await Promise.all([
-        this.ledgerService.ensureSystemLedgerAccount(
-          SystemLedgerAccountCode.EXTERNAL_CARD_CLEARING,
-          tx,
-        ),
-        this.ledgerService.getWalletLedgerAccounts(wallet.walletId, tx),
-      ]);
+      const clearingAccount = await this.ledgerService.ensureSystemLedgerAccount(
+        SystemLedgerAccountCode.EXTERNAL_CARD_CLEARING,
+        tx,
+      );
+      const walletAccounts = await this.ledgerService.getWalletLedgerAccounts(
+        wallet.walletId,
+        tx,
+      );
 
       const journalReferenceNumber = `JRN-${referenceNumber}`;
       const journal = await this.ledgerService.postBalancedJournal(
@@ -809,10 +810,14 @@ export class WalletsService {
         );
       }
 
-      const [agentAccounts, customerAccounts] = await Promise.all([
-        this.ledgerService.getWalletLedgerAccounts(agentWallet.walletId, tx),
-        this.ledgerService.getWalletLedgerAccounts(customerWallet.walletId, tx),
-      ]);
+      const agentAccounts = await this.ledgerService.getWalletLedgerAccounts(
+        agentWallet.walletId,
+        tx,
+      );
+      const customerAccounts = await this.ledgerService.getWalletLedgerAccounts(
+        customerWallet.walletId,
+        tx,
+      );
 
       const referenceNumber = generateReference('FND-AGT');
 
@@ -864,10 +869,15 @@ export class WalletsService {
         },
       });
 
-      const [agentBalanceAfter, customerBalanceAfter] = await Promise.all([
-        this.ledgerService.computeWalletBalance(agentWallet.walletId, tx),
-        this.ledgerService.computeWalletBalance(customerWallet.walletId, tx),
-      ]);
+      const agentBalanceAfter = await this.ledgerService.computeWalletBalance(
+        agentWallet.walletId,
+        tx,
+      );
+      const customerBalanceAfter =
+        await this.ledgerService.computeWalletBalance(
+          customerWallet.walletId,
+          tx,
+        );
 
       await recordFinancialAudit(
         this.auditService,

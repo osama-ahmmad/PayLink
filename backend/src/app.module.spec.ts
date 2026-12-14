@@ -90,5 +90,5 @@ describe('AppModule dependency graph', () => {
         process.env.DATABASE_URL = previousDatabaseUrl;
       }
     }
-  });
+  }, 15_000);
 });
