@@ -177,3 +177,9 @@ pgdata/
 
 # Build output
 dist/
+
+# Performance testing generated credentials & reports
+backend/test/performance/resources/test-data/generated-*
+backend/test/performance/jmeter/reports/*
+!backend/test/performance/jmeter/reports/.gitkeep
+*.jtl
