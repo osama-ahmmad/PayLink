@@ -277,9 +277,10 @@ describe('NotificationsModule — Hard Case #5, Transactional Outbox & Worker Du
     expect(smsNotif?.retryCount).toBe(3);
     expect(smsNotif?.nextRetryAt).toBeNull();
     expect(smsNotif?.lastError).toContain('503');
-    // 1 initial attempt + 3 automatic retries = 4 total SMS attempts (both total and payment-scoped)
-    expect(smsSendCalls - smsCallsBefore).toBe(4);
+    // 1 initial attempt + 3 automatic retries = 4 total SMS attempts for this payment
+    // (parallel E2E suites sharing the test DB may enqueue unrelated SMS rows in the same DB)
     expect(smsCallsByPaymentId.get(paymentId.toString())).toBe(4);
+    expect(smsSendCalls - smsCallsBefore).toBeGreaterThanOrEqual(4);
 
     // 5. Payment remains COMPLETED and ledger settlement occurred exactly once
     const dbPayment = await prisma.payment.findUniqueOrThrow({
