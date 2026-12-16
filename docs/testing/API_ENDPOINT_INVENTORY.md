@@ -1,21 +1,26 @@
 # PayLink — API Endpoint Inventory (Implemented vs. Planned)
 
-**Document date:** 2026-12-06  
-**Branch:** `feat/paylink-foundation`  
-**Base URL (local default):** `http://localhost:3000` (`PORT` defaults to `3000` in `backend/src/config/env.validation.ts`).  
-**API Prefix & Envelopes (`backend/src/app.setup.ts`):** All new business controllers automatically mount under `/api/v1` with standard `{ success: true, data, meta? }` and `{ success: false, error: { code, message, details? }, timestamp, path }` envelopes (see `docs/backend/API_STANDARDS.md`). The two existing infrastructure routes (`GET /`, `GET /health/db`) are excluded from `/api/v1` to preserve backward compatibility and Docker healthchecks.
+**Document date:** 2026-12-17
+**Branch:** `feat/openapi-swagger`
+**Base URL (local default):** `http://localhost:3000` (`PORT` defaults to `3000` in `backend/src/config/env.validation.ts`).
+**API Prefix & Envelopes (`backend/src/app.setup.ts`):** All business controllers automatically mount under `/api/v1` with standard `{ success: true, data, meta? }` and `{ success: false, error: { code, message, details? }, timestamp, path }` envelopes (see `docs/backend/API_STANDARDS.md`). The two existing infrastructure routes (`GET /`, `GET /health/db`) are excluded from `/api/v1` to preserve backward compatibility and Docker healthchecks.
+**Interactive OpenAPI / Swagger Documentation:**
+- **Swagger UI:** `GET /api/docs` (`http://localhost:3000/api/docs`)
+- **Live OpenAPI 3.0 JSON:** `GET /api/docs-json` (`http://localhost:3000/api/docs-json`)
+- **Static Snapshot:** `docs/openapi.json` (generated programmatically from the live NestJS Swagger document via `cd backend && npm run docs:openapi`)
+- **Coverage:** 17 controllers, 78 HTTP endpoints (5 `@Public()` + 73 Bearer JWT protected), 104 component schemas, zero fabricated internal worker routes (`FraudModule` and `NotificationsModule` are non-HTTP modules).
 
 ---
 
 ## Status Definitions
 
-- **Implemented:** Actively exposed by a NestJS controller registered in `AppModule`, verified in source code and automated tests. Included in Postman collections.
+- **Implemented:** Actively exposed by a NestJS controller registered in `AppModule`, verified in source code, OpenAPI 3.0 specification (`docs/openapi.json`), and automated tests.
 - **Partial:** Route exists in code but lacks complete service/persistence implementation. *(Currently: **0** endpoints.)*
-- **Planned:** Supported by `docs/requirements.md` / design diagrams, **not** yet exposed by any NestJS controller. **Excluded** from Postman collections until implemented.
+- **Planned:** Supported by `docs/requirements.md` / design diagrams, **not** yet exposed by any NestJS controller. *(All HTTP endpoints across the 17 controllers are implemented.)*
 
 ---
 
-## 1. Implemented Endpoints (52 Live Routes)
+## 1. Implemented Endpoints (78 Live Routes across 17 Controllers)
 
 ### 1.1 Infrastructure Probes (2 Routes — Outside `/api/v1`)
 
@@ -125,7 +130,7 @@ All routes below mount under `/api/v1`, return the standard `{ success: true, da
 | `fees` | `GET /api/v1/fees/billers/:billerId` | Bearer (`CUSTOMER`, `AGENT`, `SUPPORT`, `ADMIN`) | `:billerId` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `404` | `FR-16`, `US-11` |
 | `fees` | `PUT /api/v1/fees` | Bearer (`ADMIN`) | `UpsertFeeConfigurationDto` | `200 OK` | `400`, `401`, `403`, `404` | `FR-16`, `FR-24`, `US-30`, `UC-11`, `DEC-01` |
 | `fees` | `POST /api/v1/fees/preview` | Bearer (`CUSTOMER`, `AGENT`, `SUPPORT`, `ADMIN`) | `CalculateFeePreviewDto` | `200 OK` | `400`, `401`, `404` | `FR-16`, `FR-17`, `BR-FEE-01..05` |
-### 1.4 Group 2 — Biller Management (12 Routes — Owner: Ahmed)
+### 1.5 Group 2 — Biller Management (12 Routes — Owner: Ahmed)
 
 All routes below mount under `/api/v1`, return the standard `{ success: true, data, meta? }` envelope (and `{ success: false, error: { code, message, details? }, timestamp, path }` on errors), serialize `BigInt` IDs and `DECIMAL(18, 2)` money values as strings, and serialize timestamps as ISO-8601 UTC. Covered by unit tests (`*.spec.ts`), E2E tests (`backend/test/biller-management.e2e-spec.ts`), and Postman Native Git collection (`backend/postman/collections/paylink-biller-management/`).
 
@@ -150,37 +155,37 @@ All routes below mount under `/api/v1`, return the standard `{ success: true, da
 > - **External Providers (`FR-15`):** Concrete adapters for `ElectroCo` (`REST_SYNC`), `AquaCo` (`SOAP_XML`), `TopUpNet` (`REST_ASYNC`), and `NetCo` (`BATCH_CSV`) support HTTP/protocol transport via configured endpoints/env vars and explicit `mode: 'MOCK'` deterministic test doubles. Live external sandbox connectivity has not been verified because no external biller sandbox credentials/servers are provisioned in this repository.
 > - **Bill Inquiry `expiresAt` Default:** Because `bill_inquiries.expires_at` is `NOT NULL` in the applied foundation migration, inquiries default to `BILL_INQUIRY_TTL_SECONDS` (`900`s) when the external adapter does not provide an explicit expiry timestamp.
 
-### 1.5 Group 4 — Payments & Transaction Processing (19 Routes — Owner: Osama)
+### 1.6 Group 4 — Payments & Transaction Processing (19 Routes — Owner: Osama)
 
 All routes below mount under `/api/v1`, return the standard `{ success: true, data, meta? }` envelope (and `{ success: false, error: { code, message, details? }, timestamp, path }` on errors), serialize `BigInt` IDs and `DECIMAL(18, 2)` money values as strings, and serialize timestamps as ISO-8601 UTC. Covered by unit tests (`*.spec.ts`), E2E tests (`backend/test/payment-processing.e2e-spec.ts`), and Postman Native Git collection (`backend/postman/collections/paylink-payment-processing/`).
 
 | Module | Method & Route | Auth / Roles | Request DTO / Params / Headers | Success Status | Key Error Statuses | Requirements |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `payments` | `POST /api/v1/payments` | ****** `AGENT`) | `Idempotency-Key` header, `InitiatePaymentDto` | `200 OK` (`COMPLETED` / `REFUNDED` / replay) or `202 Accepted` (`UNKNOWN` / `SENT_TO_BILLER` async / `INITIATED` OTP) | `400`, `401`, `403`, `404`, `409`, `422` | `FR-09`–`FR-13`, `FR-17`, `UC-01`, `UC-02`, `UC-04`, `UC-05` |
-| `payments` | `POST /api/v1/payments/:id/approve-otp` | ****** initiator) | `:id` (`ParseBigIntPipe`), `ApproveAgentPaymentOtpDto` | `200 OK` or `202 Accepted` | `400`, `401`, `403`, `404`, `409`, `422` | `FR-17`, `UC-02` Mode 2 |
-| `payments` | `GET /api/v1/payments` | ****** own; `SUPPORT`/`ADMIN` all) | `ListPaymentsQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-20`, `US-25`, `UC-12` |
-| `payments` | `GET /api/v1/payments/:id` | ****** or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-20`, `UC-12` |
-| `payments` | `GET /api/v1/payments/reference/:paymentReference` | ****** or `SUPPORT`/`ADMIN`) | `:paymentReference` | `200 OK` | `401`, `403`, `404` | `FR-20`, `US-25`, `UC-12` |
-| `payments` | `GET /api/v1/payments/:id/history` | ****** or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-11`, `FR-20`, `UC-12` |
-| `payments` | `POST /api/v1/payments/callbacks/:billerCode` | `@Public()` + signature verification | `:billerCode`, `ReceiveBillerCallbackBodyDto` | `200 OK` | `400`, `401` (invalid sig), `404`, `409`, `422` | `FR-14`, `US-19`, `BR-BIL-04` |
-| `payments` | `POST /api/v1/payments/:id/refund-check` | ****** `ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-13`, `BR-BIL-02`, `UC-05` |
-| `payments` | `POST /api/v1/payments/retries/process-due` | ****** `ADMIN`) | — | `200 OK` | `401`, `403` | `FR-13`, `BR-BIL-02`, `UC-05` |
-| `payments` | `POST /api/v1/payments/:id/release-hold` | ****** `ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-12`, `UC-04` Exception 4a |
-| `refunds` | `POST /api/v1/refunds` | ****** `ADMIN`) | `CreateCompletedPaymentRefundDto` | `201 Created` | `400`, `401`, `403`, `404`, `409`, `422` | `FR-27`, `BR-REF-01`, `AMB-01`, `UC-06` |
-| `refunds` | `GET /api/v1/refunds` | ****** own; `SUPPORT`/`ADMIN` all) | `ListRefundsQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-27`, `UC-06`, `UC-12` |
-| `refunds` | `GET /api/v1/refunds/:id` | ****** owner or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-27`, `UC-06` |
-| `disputes` | `POST /api/v1/disputes` | ****** | `OpenDisputeTicketDto` | `201 Created` | `400`, `401`, `403`, `404`, `409` | `FR-27`, `US-28`, `UC-06`, `APR-04`, `DEC-09` |
-| `disputes` | `GET /api/v1/disputes/me` | ****** | `ListDisputesQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-27`, `US-28`, `UC-06` |
-| `disputes` | `GET /api/v1/disputes` | ****** `ADMIN`) | `ListDisputesQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-27`, `UC-06`, `DEC-11` |
-| `disputes` | `GET /api/v1/disputes/:id` | ****** owner or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-27`, `UC-06` |
-| `disputes` | `PATCH /api/v1/disputes/:id/approve` | ****** `ADMIN`) | `:id`, `ResolveDisputeTicketDto` | `200 OK` | `400`, `401`, `403`, `404`, `409`, `422` | `FR-27`, `UC-06`, `APR-04`, `DEC-11` |
-| `disputes` | `PATCH /api/v1/disputes/:id/reject` | ****** `ADMIN`) | `:id`, `ResolveDisputeTicketDto` | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-27`, `UC-06` Alt 4a, `APR-04`, `DEC-11` |
+| `payments` | `POST /api/v1/payments` | Bearer (`CUSTOMER`, `AGENT`) | `Idempotency-Key` header, `InitiatePaymentDto` | `200 OK` (`COMPLETED` / `REFUNDED` / replay) or `202 Accepted` (`UNKNOWN` / `SENT_TO_BILLER` async / `INITIATED` OTP) | `400`, `401`, `403`, `404`, `409`, `422` | `FR-09`–`FR-13`, `FR-17`, `UC-01`, `UC-02`, `UC-04`, `UC-05` |
+| `payments` | `POST /api/v1/payments/:id/approve-otp` | Bearer (`AGENT` initiator) | `:id` (`ParseBigIntPipe`), `ApproveAgentPaymentOtpDto` | `200 OK` or `202 Accepted` | `400`, `401`, `403`, `404`, `409`, `422` | `FR-17`, `UC-02` Mode 2 |
+| `payments` | `GET /api/v1/payments` | Bearer (`CUSTOMER`/`AGENT` own; `SUPPORT`/`ADMIN` all) | `ListPaymentsQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-20`, `US-25`, `UC-12` |
+| `payments` | `GET /api/v1/payments/:id` | Bearer (owner or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-20`, `UC-12` |
+| `payments` | `GET /api/v1/payments/reference/:paymentReference` | Bearer (owner or `SUPPORT`/`ADMIN`) | `:paymentReference` | `200 OK` | `401`, `403`, `404` | `FR-20`, `US-25`, `UC-12` |
+| `payments` | `GET /api/v1/payments/:id/history` | Bearer (owner or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-11`, `FR-20`, `UC-12` |
+| `payments` | `POST /api/v1/payments/callbacks/:billerCode` | `@Public()` + `X-Biller-Signature` HMAC verification | `:billerCode`, `X-Biller-Signature` header, `ReceiveBillerCallbackBodyDto` | `200 OK` | `400`, `401` (invalid sig), `404`, `409`, `422` | `FR-14`, `US-19`, `BR-BIL-04` |
+| `payments` | `POST /api/v1/payments/:id/refund-check` | Bearer (`SUPPORT`, `ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-13`, `BR-BIL-02`, `UC-05` |
+| `payments` | `POST /api/v1/payments/retries/process-due` | Bearer (`SUPPORT`, `ADMIN`) | — | `200 OK` | `401`, `403` | `FR-13`, `BR-BIL-02`, `UC-05` |
+| `payments` | `POST /api/v1/payments/:id/release-hold` | Bearer (`SUPPORT`, `ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-12`, `UC-04` Exception 4a |
+| `refunds` | `POST /api/v1/refunds` | Bearer (`SUPPORT`, `ADMIN`) | `CreateCompletedPaymentRefundDto` | `201 Created` | `400`, `401`, `403`, `404`, `409`, `422` | `FR-27`, `BR-REF-01`, `AMB-01`, `UC-06` |
+| `refunds` | `GET /api/v1/refunds` | Bearer (`CUSTOMER`/`AGENT` own; `SUPPORT`/`ADMIN` all) | `ListRefundsQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-27`, `UC-06`, `UC-12` |
+| `refunds` | `GET /api/v1/refunds/:id` | Bearer (payment owner or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-27`, `UC-06` |
+| `disputes` | `POST /api/v1/disputes` | Bearer (`CUSTOMER`) | `OpenDisputeTicketDto` | `201 Created` | `400`, `401`, `403`, `404`, `409` | `FR-27`, `US-28`, `UC-06`, `APR-04`, `DEC-09` |
+| `disputes` | `GET /api/v1/disputes/me` | Bearer (`CUSTOMER`) | `ListDisputesQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-27`, `US-28`, `UC-06` |
+| `disputes` | `GET /api/v1/disputes` | Bearer (`SUPPORT`, `ADMIN`) | `ListDisputesQueryDto` | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-27`, `UC-06`, `DEC-11` |
+| `disputes` | `GET /api/v1/disputes/:id` | Bearer (ticket owner or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-27`, `UC-06` |
+| `disputes` | `PATCH /api/v1/disputes/:id/approve` | Bearer (`SUPPORT`, `ADMIN`) | `:id`, `ResolveDisputeTicketDto` | `200 OK` | `400`, `401`, `403`, `404`, `409`, `422` | `FR-27`, `UC-06`, `APR-04`, `DEC-11` |
+| `disputes` | `PATCH /api/v1/disputes/:id/reject` | Bearer (`SUPPORT`, `ADMIN`) | `:id`, `ResolveDisputeTicketDto` | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-27`, `UC-06` Alt 4a, `APR-04`, `DEC-11` |
 
 > [!NOTE]
 > - **Cross-Module Integration Ports:** Payment Processing consumes Group 2 (`PAYMENT_BILLER_GATEWAY` / `PAYMENT_BILLER_ADAPTERS`) and Group 3 (`PAYMENT_FINANCIAL_GATEWAY`) through hexagonal ports without direct writes to Biller, Wallet, or Ledger tables. Live execution of financial postings (`holdFunds`, `settleHold`, `releaseHold`, `postCompletedPaymentRefund`) and concrete biller protocol adapters activates automatically once Group 2 (Ahmed) and Group 3 (Mohammed) bind their implementations.
 > - **Callback Signing (`OQ-03`):** `POST /api/v1/payments/callbacks/:billerCode` validates authenticity via `PAYMENT_CALLBACK_SIGNATURE_VERIFIER` honoring `signatureValid` without inventing provider-specific signing headers or hash algorithms.
 
-### 1.6 Supporting — AuditModule (3 Routes — Owner: Shimaa)
+### 1.7 Supporting — AuditModule (3 Routes — Owner: Shimaa)
 
 All routes below mount under `/api/v1`, are strictly read-only (immutable append-only `audit_logs` protected by `trg_audit_logs_immutable`), return the standard `{ success: true, data, meta? }` envelope, serialize `BigInt` IDs as strings and timestamps as ISO-8601 UTC, and never expose secrets or raw sensitive KYC document references. Covered by unit tests (`backend/src/modules/supporting/audit/**/*.spec.ts`) and PostgreSQL 17 integration/E2E tests (`backend/test/audit.e2e-spec.ts`).
 
@@ -194,7 +199,7 @@ All routes below mount under `/api/v1`, are strictly read-only (immutable append
 > - **RBAC Scope (`UC-12` vs Admin Query):** Global paginated audit log search (`GET /api/v1/audit-logs`) and direct ID lookup (`GET /api/v1/audit-logs/:id`) require `ADMIN`, while entity-scoped trail inspection (`GET /api/v1/audit-logs/entities/:entityType/:entityId`) permits `ADMIN` and `SUPPORT` per `UC-12`. `CUSTOMER` and `AGENT` receive `403 Forbidden` on all audit endpoints.
 > - **Identity Audit Bridge (`FR-25`):** `IdentityAuditBridge` (`backend/src/modules/identity-administration/common/safe-audit.util.ts`) now delegates directly to `AuditService.record(input, tx)` without swallowing errors, guaranteeing transactional atomicity on Identity mutations.
 
-### 1.7 Supporting — ReconciliationModule (6 Routes — Owner: Ahmed)
+### 1.8 Supporting — ReconciliationModule (6 Routes — Owner: Ahmed)
 
 All routes below mount under `/api/v1/reconciliation`, require Bearer authentication with `SUPPORT` or `ADMIN` role (`401` unauthenticated, `403` `CUSTOMER`/`AGENT`), return the standard `{ success: true, data, meta? }` envelope, serialize `BigInt` IDs and `DECIMAL(18, 2)` EGP amounts as exact strings, and persist `SettlementFile`, `ReconciliationReport`, `ReconciliationEntry`, `AuditLog`, and `OutboxEvent` records atomically. Covered by unit tests (`backend/src/modules/wallet-financial/reconciliation/**/*.spec.ts`, 91.44% line coverage) and PostgreSQL 17 integration/E2E tests (`backend/test/reconciliation.e2e-spec.ts`).
 
@@ -207,6 +212,16 @@ All routes below mount under `/api/v1/reconciliation`, require Bearer authentica
 | `reconciliation` | `GET /api/v1/reconciliation/reports/:id/entries` | Bearer (`SUPPORT`, `ADMIN`) | `:id`, `ListReconciliationEntriesQueryDto` (`matchResult`, `onlyDiscrepancies`, `paymentId`, `billerTransactionRef`, `page`, `limit`) | `200 OK` *(paginated)* | `400`, `401`, `403`, `404` | `FR-26`, `US-27`, `UC-07` |
 | `reconciliation` | `PATCH /api/v1/reconciliation/reports/:id/status` | Bearer (`SUPPORT`, `ADMIN`) | `:id`, `UpdateReconciliationReportStatusDto` (`GENERATED -> IN_REVIEW -> RESOLVED`) | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-26`, `US-27`, `FR-25` |
 
+### 1.9 Supporting — PromotionsModule (3 Routes)
+
+All routes below mount under `/api/v1/promotions`, require Bearer authentication with `ADMIN` role, return the standard `{ success: true, data, meta? }` envelope, and persist promotional fee override windows (`BR-FEE-04`, `APR-08`) with immutable audit logs. Covered by unit tests and PostgreSQL 17 E2E tests (`backend/test/promotions.e2e-spec.ts`, `backend/test/api/e2e/fees-and-promotions/promotions-api.e2e-spec.ts`).
+
+| Module | Method & Route | Auth / Roles | Request DTO / Params | Success Status | Key Error Statuses | Requirements |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `promotions` | `POST /api/v1/promotions` | Bearer (`ADMIN`) | `ConfigurePromotionDto` | `201 Created` | `400`, `401`, `403`, `404`, `409` | `FR-16`, `FR-24`, `US-31`, `BR-FEE-04`, `APR-08` |
+| `promotions` | `GET /api/v1/promotions` | Bearer (`ADMIN`) | `ListPromotionsQueryDto` (`billerId`, `isPromoActive`, `page`, `limit`) | `200 OK` *(paginated)* | `400`, `401`, `403` | `FR-16`, `FR-24`, `US-31`, `APR-08` |
+| `promotions` | `GET /api/v1/promotions/billers/:billerId` | Bearer (`ADMIN`) | `:billerId` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-16`, `US-31`, `APR-08` |
+
 ---
 
 ## 2. Partial Endpoints
@@ -215,23 +230,8 @@ None. No unfinished or placeholder routes are exposed.
 
 ---
 
-## 3. Planned Domain Operations (Not Implemented — Excluded from Postman)
+## 3. Non-HTTP Internal Modules & OpenAPI Documentation Notes
 
-The following operations are derived from `docs/requirements.md` (`FR-01`–`FR-28`, `UC-01`–`UC-12`), `docs/design/class_diagram_v02.md`, and sequence diagrams. Exact route paths and versioning prefix (`/api/v1/...`) await team confirmation under `DEC-15` and initial schema migration (`DEC-01`–`DEC-08`).
-
-| Owning Module | Planned Capability | Requirements / Use Cases | Planned Roles / Auth | Status |
-| :--- | :--- | :--- | :--- | :--- |
-| `billers` | List active billers & inspect service input schemas | `FR-07`, `US-10`, `UC-10` | `CUSTOMER`, `AGENT` | **Planned** |
-| `billers` | Create, update, and enable/disable billers & schemas | `FR-06`, `US-08`, `US-09`, `UC-10` | `ADMIN` | **Planned** |
-| `bill-inquiries` | Execute live bill inquiry (amount + fee + total due) | `FR-08`, `US-11`, `US-12`, `APR-07` | `CUSTOMER`, `AGENT` | **Planned** |
-| `payments` | Initiate bill payment with `Idempotency-Key` (personal & agent-assisted) | `FR-09`–`FR-12`, `FR-17`, `UC-01`, `UC-02` *(seq diagram shows `POST /api/v1/payments`)* | `CUSTOMER`, `AGENT` | **Planned** |
-| `payments` | Query payment status / search by reference & lifecycle history | `FR-20`, `US-25`, `UC-12` | Owner / `SUPPORT` | **Planned** |
-| `payments` | Receive TopUpNet asynchronous webhook callbacks | `FR-14`, `US-19`, `BR-BIL-04` | Webhook signature auth | **Planned** |
-| `payments` | Manual / reconciliation status check for `UNKNOWN` payments | `FR-13`, `UC-05` *(seq diagram shows `POST /api/v1/payments/{paymentId}/refund-check`)* | `SUPPORT` / System | **Planned** |
-| `wallets` | View wallet available balance, held balance, and ledger history | `FR-03`, `FR-05`, `US-04`, `US-05` | `CUSTOMER`, `AGENT` | **Planned** |
-| `wallets` | Simulated credit/debit card wallet top-up (`5–10,000 EGP`) | `FR-04`, `US-06`, `UC-03`, `AMB-03` | `CUSTOMER` | **Planned** |
-| `wallets` | Agent cash deposit wallet top-up (`Agent -> Customer`) | `FR-04`, `US-07`, `UC-03`, `ASM-05` | `AGENT` | **Planned** |
-| `fees` | Dynamically update fixed, percentage, or tiered fee formulas | `FR-16`, `FR-24`, `US-30`, `UC-11` | `ADMIN` | **Planned** |
-| `promotions` | Configure promotional zero-fee campaign windows per biller | `FR-16`, `FR-24`, `US-31`, `APR-08` | `ADMIN` | **Planned** |
-| `reconciliation` | Ingest daily settlement file & view discrepancy reports | `FR-26`, `US-27`, `UC-07` | `SUPPORT`, `ADMIN` | **Implemented** *(see §1.7)* |
-| `audit` | Inspect immutable audit trail for entity/transaction | `FR-25`, `UC-12`, `NFR-AUD-01` | `ADMIN` (global/by-id), `SUPPORT`/`ADMIN` (entity trail) | **Implemented** *(see §1.6)* |
+- **`FraudModule` (`backend/src/modules/supporting/fraud/`):** Implemented as an internal synchronous Chain of Responsibility (`AccountStatus` → `SinglePaymentLimit` → `RollingDailyLimit` → `VelocityLimit`) invoked atomically inside `POST /api/v1/payments`. Intentionally exposes no standalone HTTP endpoints.
+- **`NotificationsModule` (`backend/src/modules/supporting/notifications/`):** Implemented via transactional outbox + Redis Streams message broker + standalone worker (`dist/worker/notifications.worker.js`, `ADR-002`). Internal worker/relay methods are intentionally not documented as HTTP routes in OpenAPI.
+- **OpenAPI Snapshot Regeneration:** Run `cd backend && npm run docs:openapi` to rebuild `backend/` and regenerate `docs/openapi.json` deterministically from the live NestJS Swagger document. Verified by `backend/src/common/swagger/swagger.config.spec.ts` and `backend/test/openapi.e2e-spec.ts`.
