@@ -1,7 +1,7 @@
 # PayLink — Backend Module Catalog & Team Ownership Matrix
 
-**Document date:** 2026-12-06  
-**Sources:** `docs/requirements.md` (`FR-01`–`FR-28`, `UC-01`–`UC-12`), `docs/design/paylink-erd.md`, `docs/design/class_diagram.md`, `backend/src/`.
+**Document date:** 2026-12-17
+**Sources:** `docs/requirements.md` (`FR-01`–`FR-28`, `UC-01`–`UC-12`), `docs/design/paylink-erd.md`, `docs/design/class_diagram.md`, `docs/openapi.json`, `backend/src/`.
 
 > [!NOTE]
 > **Prisma Model Responsibility Rule:** Listed Prisma models represent each module's **primary domain responsibilities**, not exclusive database ownership. Cross-module relationships are preserved in PostgreSQL and accessed across module boundaries through exported NestJS services or explicitly defined interfaces.
@@ -12,11 +12,11 @@
 
 | Module | Directory | Primary Models | Active HTTP Endpoints | Service Contracts | Dependencies | Auth / Roles | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **App** | `backend/src/` | — | `GET /` | `AppService.getHello()` | All registered modules | Public | **Implemented** |
+| **App** | `backend/src/` | — | `GET /`, `GET /api/docs` (Swagger UI), `GET /api/docs-json` (OpenAPI 3.0) | `AppService.getHello()`, `configureApp` (`setupSwagger`) | All registered modules | Public | **Implemented** |
 | **Config** | `backend/src/config/` | — | — | `validateEnv` (`ConfigModule`) | None | Internal | **Implemented** |
 | **Prisma** | `backend/src/prisma/` | All 25 Prisma models (client boundary) | — | `PrismaService` (`$connect`, `$disconnect`, `checkHealth`) | `ConfigModule` | Internal | **Implemented** |
 | **Health** | `backend/src/health/` | — | `GET /health/db` | `HealthService.checkDatabase()` | `PrismaModule` | Public | **Implemented** |
-| **Common** | `backend/src/common/` | — | — | `RolesGuard`, `ParseBigIntPipe`, `SafeHttpExceptionFilter`, `@Roles`, `@CurrentUser`, 12 domain enums | `generated/prisma` | Shared | **Implemented** |
+| **Common** | `backend/src/common/` | — | — | `BearerAuthGuard`, `RolesGuard`, `ParseBigIntPipe`, `ApiResponseInterceptor`, `SafeHttpExceptionFilter`, `@Roles`, `@CurrentUser`, 29 domain enums, Swagger/OpenAPI config & response models (`common/swagger/`, `docs/openapi.json`) | `generated/prisma`, `@nestjs/swagger` | Shared | **Implemented** |
 
 ---
 
@@ -88,8 +88,8 @@
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **audit** | `modules/supporting/audit/` | `AuditLog` | `FR-25`, `NFR-AUD-01`, `UC-12`, `APR-11`, `DEC-06` | `RecordAuditLogInput`, `AuditLogResponseDto`, `ListAuditLogsQueryDto`, `AUDIT_ENTITY_TYPES` | `PrismaModule` | Owned by **Shimaa**. Preserves immutable financial & administrative audit logging across all groups (`trg_audit_logs_immutable`), sanitizes secrets/KYC refs, and exposes read-only Admin/Support query APIs (`/api/v1/audit-logs`). | **Implemented & Tested** |
 | **fraud** | `modules/supporting/fraud/` | *(Reads `LimitConfiguration` via `LimitsService`, `User` via `UsersService`, read-only `Payment` windows)* | `FR-18`, `FR-19`, `UC-09`, `BR-PAY-01..02`, `BR-FRD-01` | `FraudEvaluationOptions`, `FraudCheckContext`, `FraudCheckHandler`, `AccountStatusFraudCheck`, `SinglePaymentLimitFraudCheck`, `RollingDailyLimitFraudCheck`, `VelocityLimitFraudCheck` (Chain of Responsibility) | `PrismaModule`, `UsersModule`, `LimitsModule` | Owned by **Shimaa**. Executes ordered pre-hold fraud & limit checks atomically inside caller's wallet-locked `tx` without owning balances, ledger postings, or payment transitions. | **Implemented & Tested** |
-| **notifications** | `modules/supporting/notifications/` | `Notification`, `OutboxEvent` | `FR-22`, `FR-23`, `US-26`, `BR-NOT-01` | `NotificationAdapter`, `OutboundNotificationPayload` | `PrismaModule` | Reusable async notification & transactional outbox dispatcher across business modules. Final owner pending. | Foundation Ready |
-| **promotions** | `modules/supporting/promotions/` | `Promotion` | `FR-16`, `FR-24`, `US-31`, `BR-FEE-04`, `APR-08` | `ConfigurePromotionDto` | `PrismaModule`, `BillersModule`, `AuditModule` | Remains an independent domain module separated from `Biller` and `FeeConfiguration`. Final owner pending. | Foundation Ready |
+| **notifications** | `modules/supporting/notifications/` | `Notification`, `OutboxEvent` | `FR-22`, `FR-23`, `US-26`, `BR-NOT-01` | `NotificationAdapter`, `OutboundNotificationPayload`, `OutboxRelayService`, Redis Streams broker (`ADR-002`) | `PrismaModule` | Owned by **Osama**. Asynchronous outbox + standalone worker (`dist/worker/notifications.worker.js`); intentionally exposes no HTTP routes in OpenAPI. | **Implemented & Tested** |
+| **promotions** | `modules/supporting/promotions/` | `Promotion` | `FR-16`, `FR-24`, `US-31`, `BR-FEE-04`, `APR-08` | `ConfigurePromotionDto`, `ListPromotionsQueryDto`, `PromotionResponseDto` | `PrismaModule`, `BillersModule`, `AuditModule` | Remains an independent domain module separated from `Biller` and `FeeConfiguration`; exposes 3 Admin endpoints (`/api/v1/promotions`) documented in OpenAPI. | **Implemented & Tested** |
 
 ---
 
@@ -117,5 +117,5 @@
 | Group 4 — Payment Processing | `disputes` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Disputes/` | **Implemented & Tested** |
 | Supporting (Cross-Cutting) | `audit` | **Shimaa** | Unassigned | *(3 read-only query endpoints live; Postman collection pending)* | **Implemented & Tested** |
 | Supporting (Cross-Cutting) | `fraud` | **Shimaa** | Unassigned | *(Cross-cutting service invoked via `POST /api/v1/payments`)* | **Implemented & Tested** |
-| Supporting (Cross-Cutting) | `notifications` | *Pending Team Assignment* | Unassigned | *(Planned — no endpoints yet)* | Foundation Ready |
-| Supporting (Cross-Cutting) | `promotions` | *Pending Team Assignment* | Unassigned | *(Planned — no endpoints yet)* | Foundation Ready |
+| Supporting (Cross-Cutting) | `notifications` | **Osama** | Unassigned | *(Async worker & Redis Streams — no HTTP endpoints by design)* | **Implemented & Tested** |
+| Supporting (Cross-Cutting) | `promotions` | Shared | Unassigned | *(3 Admin endpoints live & documented in `docs/openapi.json`)* | **Implemented & Tested** |

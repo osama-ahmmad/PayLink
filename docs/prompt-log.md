@@ -16,6 +16,7 @@
 | 2026-12-12 | Ahmed | Phase 2 Implementation (Biller Runtime & Mock Servers) | Antigravity – Gemini (Medium) | [Biller Runtime & Mock Servers TDD Prompt](#prompt-09) | Inspected `main` (verifying existing adapters, factory, DEF-02, DEF-03, and DEF-07), applied Red → Green → Refactor TDD for transient 5xx/network normalization, AquaCo SOAP/XML fields & fault codes, TopUpNet `PENDING`/callbackUrl, and biller env validation; built runnable deterministic ElectroCo/AquaCo/TopUpNet mock servers with Docker Compose healthchecks and real PostgreSQL 17 E2E tests. | Fixed |
 | 2026-12-12 | Shimaa | Phase 2 Implementation (FraudModule) | Antigravity – Gemini (High) | [FraudModule TDD Implementation Prompt](#prompt-10) | Inspected schema, `UsersService`, `LimitsService`, `PaymentsService`, `WalletsService`, `LedgerService`, and `FraudModule` stubs; applied strict Red → Green → Refactor TDD for 5-in-60s velocity blocking, refactored into a concurrency-safe 4-step Chain of Responsibility (`AccountStatus` → `SinglePaymentLimit` → `RollingDailyLimit` → `VelocityLimit`), wired `PaymentsService` inside wallet-locked `tx`, and verified 91.11% line coverage plus 10/10 PostgreSQL 17 E2E suites (77 tests). | Fixed |
 | 2026-12-13 | Osama | Phase 2 Implementation (NotificationsModule) | Antigravity – Gemini (Medium) | [NotificationsModule TDD Implementation Prompt](#prompt-11) | Inspected schema (`notifications`, `outbox_events`), `PaymentsService`/`RefundsService`/`DisputesService`, `docker-compose.yml`, and `NotificationsModule` stubs; applied strict Red → Green → Refactor TDD for Hard Case #5 (SMS down → payment remains `COMPLETED`, 1 initial + 3 automatic retries → `UNDELIVERED`), extracted Observer Pattern, SMS/Push/Email adapters, safe template engine, Redis Streams broker (`ADR-002`), standalone worker in Docker Compose, and verified 50/50 unit/broker test files (292 tests, 85.31% coverage), `typecheck`, `lint`, and `build`. | Fixed |
+| 2026-12-17 | Shimaa | Phase 2 Implementation (Swagger / OpenAPI) | Antigravity – Gemini (High) | [Swagger / OpenAPI Integration Prompt](#prompt-12) | Inspected all 17 controllers (78 HTTP endpoints), 18 DTO files, response envelopes, and existing contract tests; installed NestJS 12-compatible `@nestjs/swagger@^12.1.3`, mounted Swagger UI (`/api/docs`) and OpenAPI 3.0 JSON (`/api/docs-json`) in `app.setup.ts`, added wire-format response models and DTO/controller decorators, built reproducible `docs:openapi` generator producing `docs/openapi.json` (78 operations, 65 paths, 104 schemas, 0 broken refs), and verified 66/66 unit suites (335 tests), 43/43 PostgreSQL 17 E2E suites (145 tests), `typecheck`, `lint`, and `build`. | Fixed |
 
 ---
 
@@ -907,4 +908,32 @@ Requirements:
   4. **Fixed (TypeScript 6 enum-as-namespace & ESLint `no-control-regex` / `no-useless-assignment`):** `tsc` flagged `NotificationStatus.FAILED` as a type-namespace error (`TS2702`, fixed via `typeof NotificationStatus.FAILED`) and `eslint` flagged control-char regex in `NotificationTemplateEngine` (replaced with character-code sanitization) and redundant `delivered = false` assignment in `NotificationsService`.
   5. **Honest Local Verification Note:** All 50 unit/broker test files (292 tests, 85.31% line coverage on `NotificationsModule`), `db:validate`, `typecheck`, `lint`, and `build` passed locally. Running `test/notifications.e2e-spec.ts` against PostgreSQL 17 was attempted and failed at DB connection (`P1001: localhost:5433`) because Docker Desktop was not running on the local host; recorded honestly as blocked locally rather than claiming it passed.
 - **Final Result:** 4 separate TDD/feature commits on `feat/notifications-module` (RED `d900496`, GREEN `64ab7c3`, REFACTOR `01af569`, WORKER/ADR/E2E `347f34e`); `db:validate`, `typecheck`, `lint`, `build`, and 50/50 unit & broker tests (292/292) passed.
+- **Final Verdict:** Fixed.
+
+---
+
+### Prompt 12 — Swagger / OpenAPI Integration
+<a id="prompt-12"></a>
+<details>
+<summary>Show Prompt 12 — Swagger / OpenAPI Integration</summary>
+
+Implement complete OpenAPI 3.0 / Swagger documentation for the PayLink REST API for Shimaa on branch `feat/openapi-swagger` strictly according to the Student Brief (`Section 3.4` / `Section 5.1`), `docs/backend/API_STANDARDS.md`, `docs/testing/API_ENDPOINT_INVENTORY.md`, and live backend controllers/DTOs.
+Requirements:
+- Inspect `backend/package.json`, `backend/src/main.ts`, `backend/src/app.setup.ts`, all controllers, and all DTOs first; verify actual controller and endpoint counts from source code before implementing.
+- Install a NestJS 12-compatible `@nestjs/swagger` and serve Swagger UI at `/api/docs` and OpenAPI JSON at `/api/docs-json` with Bearer JWT authentication, controller tags, operation descriptions, parameters, headers, request schemas, and wire-format response models.
+- Annotate all live HTTP endpoints and DTOs without altering business logic, payment behavior, database schema, DTO validation rules, or existing API response contracts, and without documenting internal worker methods as HTTP routes.
+- Generate `docs/openapi.json` programmatically from the live Swagger document with a reproducible script (`npm run docs:openapi`).
+- Verify with unit and PostgreSQL E2E tests (route parity, UI, JSON validity, JWT security, schemas, snapshot parity, and zero regressions) and update official docs.
+
+</details>
+
+### Record 08 — Swagger / OpenAPI Integration, NestJS 12 Compatibility & Enum Example Alignment
+- **Related Entry:** Prompt Log Entry 12 (`2026-12-17`, Shimaa).
+- **Initial Prompt:** Prompt 12 — Swagger / OpenAPI Integration.
+- **Actual Decisions & Fixes Made During Implementation:**
+  1. **Accepted (Dedicated wire-format Swagger response models):** Existing response DTOs are TypeScript interfaces containing `bigint` and `Date` properties serialized at runtime by `ApiResponseInterceptor` into base-10 strings and ISO-8601 UTC strings wrapped in `{ success: true, data, meta? }`. Added `backend/src/common/swagger/api-envelope.dto.ts` and `response-models.dto.ts` so OpenAPI reflects exact wire-format payloads without altering any service return types or runtime contracts.
+  2. **Accepted (Preserving 17-controller contract test):** `backend/test/api/unit/contract/api-routes-catalog.spec.ts` asserts exactly 17 `*.controller.ts` files. Mounting Swagger via `SwaggerModule.setup('api/docs', ...)` inside `app.setup.ts` exposes `/api/docs` and `/api/docs-json` without adding an 18th controller file or triggering `BearerAuthGuard` / `ApiResponseInterceptor`.
+  3. **Fixed (5 Prisma enum example typos caught by TypeScript 6 `nest build`):** Initial `response-models.dto.ts` used `KycStatus.NOT_SUBMITTED`, `KycSubmissionStatus.PENDING_REVIEW`, `JournalTransactionType.WALLET_TOPUP_CARD`, and `BillerCancellationStatus.NOTIFIED`. Corrected to the actual Prisma schema enum members `KycStatus.UNVERIFIED`, `KycSubmissionStatus.PENDING`, `JournalTransactionType.TOP_UP_CARD`, and `BillerCancellationStatus.SENT`, and aligned `KycController` operation descriptions accordingly.
+  4. **Accepted (Offline-safe deterministic snapshot generator):** Added `backend/src/common/swagger/generate-openapi.ts` (`npm run docs:openapi`) which creates the NestJS app without opening a DB connection and writes `docs/openapi.json` directly from `createSwaggerDocument(app)`.
+- **Final Result:** Generated `docs/openapi.json` (OpenAPI `3.0.0`, 17 controllers, 78 HTTP operations across 65 paths, 104 component schemas, 0 broken `$ref` links). Verified `db:validate`, `typecheck`, `lint`, `build`, 66/66 unit test suites (335/335 tests), and 43/43 PostgreSQL 17 E2E suites (145/145 tests, including `test/openapi.e2e-spec.ts`) all passing.
 - **Final Verdict:** Fixed.
