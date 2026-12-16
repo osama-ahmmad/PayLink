@@ -18,6 +18,12 @@ import { NotificationsService } from './modules/supporting/notifications/notific
 import { PromotionsService } from './modules/supporting/promotions/promotions.service.js';
 import { FeesService } from './modules/wallet-financial/fees/fees.service.js';
 import { LedgerService } from './modules/wallet-financial/ledger/ledger.service.js';
+import { ReconciliationEventConsumer } from './modules/wallet-financial/reconciliation/events/reconciliation-event.consumer.js';
+import { ReconciliationOutboxRelayService } from './modules/wallet-financial/reconciliation/events/reconciliation-outbox-relay.service.js';
+import {
+  RECONCILIATION_EVENT_BROKER,
+  RECONCILIATION_EVENT_PUBLISHER,
+} from './modules/wallet-financial/reconciliation/interfaces/reconciliation-events.interface.js';
 import { ReconciliationService } from './modules/wallet-financial/reconciliation/reconciliation.service.js';
 import { WalletsService } from './modules/wallet-financial/wallets/wallets.service.js';
 import { PrismaService } from './prisma/prisma.service.js';
@@ -75,12 +81,16 @@ describe('AppModule dependency graph', () => {
         RefundsService,
         DisputesService,
         ReconciliationService,
+        ReconciliationEventConsumer,
+        ReconciliationOutboxRelayService,
       ];
 
       for (const serviceToken of services) {
         expect(moduleRef.get(serviceToken)).toBeDefined();
       }
       expect(moduleRef.get(TOKEN_VERIFIER)).toBe(moduleRef.get(AuthService));
+      expect(moduleRef.get(RECONCILIATION_EVENT_BROKER)).toBeDefined();
+      expect(moduleRef.get(RECONCILIATION_EVENT_PUBLISHER)).toBeDefined();
     } finally {
       await moduleRef?.close();
 

@@ -139,4 +139,51 @@ describe('validateEnv', () => {
       expect((error as Error).message).toContain('Invalid AQUACO_BASE_URL');
     }
   });
+
+  it('validates optional Redis and reconciliation broker/worker environment variables', () => {
+    const result = validateEnv({
+      DATABASE_URL: validDatabaseUrl,
+      REDIS_URL: 'redis://redis:6379',
+      RECONCILIATION_STREAM_KEY: 'paylink:reconciliation:events',
+      RECONCILIATION_CONSUMER_GROUP: 'paylink-reconciliation-workers',
+      RECONCILIATION_CONSUMER_NAME: 'reconciliation-worker-1',
+      RECONCILIATION_MAX_PUBLISH_RETRIES: '5',
+      RECONCILIATION_PUBLISH_RETRY_BASE_DELAY_MS: '1000',
+      RECONCILIATION_MAX_CONSUME_RETRIES: '3',
+      RECONCILIATION_CLAIM_IDLE_MS: '30000',
+      RECONCILIATION_WORKER_POLL_INTERVAL_MS: '1000',
+    });
+
+    expect(result.REDIS_URL).toBe('redis://redis:6379');
+    expect(result.RECONCILIATION_STREAM_KEY).toBe(
+      'paylink:reconciliation:events',
+    );
+    expect(result.RECONCILIATION_CONSUMER_GROUP).toBe(
+      'paylink-reconciliation-workers',
+    );
+    expect(result.RECONCILIATION_CONSUMER_NAME).toBe(
+      'reconciliation-worker-1',
+    );
+    expect(result.RECONCILIATION_MAX_PUBLISH_RETRIES).toBe(5);
+    expect(result.RECONCILIATION_PUBLISH_RETRY_BASE_DELAY_MS).toBe(1000);
+    expect(result.RECONCILIATION_MAX_CONSUME_RETRIES).toBe(3);
+    expect(result.RECONCILIATION_CLAIM_IDLE_MS).toBe(30_000);
+    expect(result.RECONCILIATION_WORKER_POLL_INTERVAL_MS).toBe(1000);
+  });
+
+  it('rejects out-of-range reconciliation worker integer settings', () => {
+    expect(() =>
+      validateEnv({
+        DATABASE_URL: validDatabaseUrl,
+        RECONCILIATION_MAX_CONSUME_RETRIES: '99',
+      }),
+    ).toThrow('Invalid RECONCILIATION_MAX_CONSUME_RETRIES');
+
+    expect(() =>
+      validateEnv({
+        DATABASE_URL: validDatabaseUrl,
+        RECONCILIATION_WORKER_POLL_INTERVAL_MS: '10',
+      }),
+    ).toThrow('Invalid RECONCILIATION_WORKER_POLL_INTERVAL_MS');
+  });
 });

@@ -23,6 +23,14 @@ export interface ValidatedEnv {
   NOTIFICATION_MAX_RETRIES?: number;
   NOTIFICATION_RETRY_BASE_DELAY_MS?: number;
   NOTIFICATION_WORKER_POLL_INTERVAL_MS?: number;
+  RECONCILIATION_STREAM_KEY?: string;
+  RECONCILIATION_CONSUMER_GROUP?: string;
+  RECONCILIATION_CONSUMER_NAME?: string;
+  RECONCILIATION_MAX_PUBLISH_RETRIES?: number;
+  RECONCILIATION_PUBLISH_RETRY_BASE_DELAY_MS?: number;
+  RECONCILIATION_MAX_CONSUME_RETRIES?: number;
+  RECONCILIATION_CLAIM_IDLE_MS?: number;
+  RECONCILIATION_WORKER_POLL_INTERVAL_MS?: number;
   SMS_PROVIDER_URL?: string;
   SMS_PROVIDER_API_KEY?: string;
   PUSH_PROVIDER_URL?: string;
@@ -205,6 +213,9 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     'EMAIL_PROVIDER_API_KEY',
     'NOTIFICATION_STREAM_KEY',
     'NOTIFICATION_CONSUMER_GROUP',
+    'RECONCILIATION_STREAM_KEY',
+    'RECONCILIATION_CONSUMER_GROUP',
+    'RECONCILIATION_CONSUMER_NAME',
   ] as const;
   for (const key of optionalApiKeyKeys) {
     const rawKey = config[key];
@@ -241,13 +252,23 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     key:
       | 'NOTIFICATION_MAX_RETRIES'
       | 'NOTIFICATION_RETRY_BASE_DELAY_MS'
-      | 'NOTIFICATION_WORKER_POLL_INTERVAL_MS';
+      | 'NOTIFICATION_WORKER_POLL_INTERVAL_MS'
+      | 'RECONCILIATION_MAX_PUBLISH_RETRIES'
+      | 'RECONCILIATION_PUBLISH_RETRY_BASE_DELAY_MS'
+      | 'RECONCILIATION_MAX_CONSUME_RETRIES'
+      | 'RECONCILIATION_CLAIM_IDLE_MS'
+      | 'RECONCILIATION_WORKER_POLL_INTERVAL_MS';
     min: number;
     max: number;
   }> = [
     { key: 'NOTIFICATION_MAX_RETRIES', min: 0, max: 10 },
     { key: 'NOTIFICATION_RETRY_BASE_DELAY_MS', min: 10, max: 300_000 },
     { key: 'NOTIFICATION_WORKER_POLL_INTERVAL_MS', min: 50, max: 60_000 },
+    { key: 'RECONCILIATION_MAX_PUBLISH_RETRIES', min: 0, max: 10 },
+    { key: 'RECONCILIATION_PUBLISH_RETRY_BASE_DELAY_MS', min: 10, max: 300_000 },
+    { key: 'RECONCILIATION_MAX_CONSUME_RETRIES', min: 0, max: 10 },
+    { key: 'RECONCILIATION_CLAIM_IDLE_MS', min: 0, max: 3_600_000 },
+    { key: 'RECONCILIATION_WORKER_POLL_INTERVAL_MS', min: 50, max: 60_000 },
   ];
   for (const { key, min, max } of optionalIntBounds) {
     const rawVal = config[key];
