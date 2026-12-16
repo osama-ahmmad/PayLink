@@ -86,7 +86,7 @@ function startStatefulFakeRespServer(options?: {
             const streamKey = args[args.length - 2] ?? 'stream';
             const pos = args[args.length - 1];
 
-            let matched: StoredEntry[] = [];
+            let matched: StoredEntry[];
             if (pos === '0') {
               matched = entries
                 .filter((e) => !e.acked && e.owner === consumer)

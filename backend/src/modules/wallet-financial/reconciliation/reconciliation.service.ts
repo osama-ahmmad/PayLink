@@ -57,7 +57,6 @@ import {
   normalizeMatchingKey,
   type ClassifiedReconciliationEntry,
 } from './engine/reconciliation-matcher.util.js';
-import { OutboxOnlyReconciliationEventPublisher } from './events/outbox-reconciliation-event.publisher.js';
 import {
   SETTLEMENT_FILE_STORAGE,
   type SettlementFileStoragePort,
@@ -205,7 +204,6 @@ export class ReconciliationService {
   private readonly logger = new Logger(ReconciliationService.name);
   private readonly parserRegistry: SettlementParserRegistry;
   private readonly fileStorage: SettlementFileStoragePort;
-  private readonly eventPublisher: ReconciliationEventPublisher;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -219,7 +217,7 @@ export class ReconciliationService {
     fileStorage?: SettlementFileStoragePort,
     @Optional()
     @Inject(RECONCILIATION_EVENT_PUBLISHER)
-    eventPublisher?: ReconciliationEventPublisher,
+    _eventPublisher?: ReconciliationEventPublisher,
   ) {
     this.parserRegistry =
       parserRegistry ??
@@ -228,8 +226,7 @@ export class ReconciliationService {
         new StandardBillerSettlementCsvParser(),
       );
     this.fileStorage = fileStorage ?? new LocalSettlementFileStorage();
-    this.eventPublisher =
-      eventPublisher ?? new OutboxOnlyReconciliationEventPublisher();
+    void _eventPublisher;
   }
 
   async ingestAndReconcile(
@@ -614,11 +611,12 @@ export class ReconciliationService {
         };
       });
 
-      // 8. Best-effort post-commit broker publish & Support alert (never fails committed report)
-      await this.publishPostCommitEventSafely(persisted.reportGeneratedEvent);
-      if (persisted.discrepancyEvent) {
-        await this.publishPostCommitEventSafely(persisted.discrepancyEvent);
-      }
+      // 8. Transactional outbox rows committed in Step 7 remain PENDING until
+      //    ReconciliationOutboxRelayService publishes them durably to Redis
+      //    Streams and marks them PUBLISHED only after XADD succeeds.
+      this.logger.debug(
+        `Committed transactional outbox events for reconciliation report#${persisted.report.id.toString()} (discrepancyEvent=${Boolean(persisted.discrepancyEvent)})`,
+      );
 
       if (discrepancyRecords > 0 && actor) {
         await enqueueFinancialNotification(this.notificationsService, {
@@ -650,20 +648,6 @@ export class ReconciliationService {
         );
       }
       throw error;
-    }
-  }
-
-  private async publishPostCommitEventSafely(
-    event:
-      | ReconciliationReportGeneratedEvent
-      | ReconciliationDiscrepancyDetectedEvent,
-  ): Promise<void> {
-    try {
-      await this.eventPublisher.publish(event);
-    } catch (error) {
-      this.logger.warn(
-        `Post-commit broker publish failed for ${event.eventType} (report#${event.reportId}); durable outbox_events row preserved: ${error instanceof Error ? error.message : 'unknown error'}`,
-      );
     }
   }
 
