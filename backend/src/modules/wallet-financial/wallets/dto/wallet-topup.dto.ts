@@ -1,3 +1,4 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsEnum,
@@ -28,6 +29,11 @@ import type {
  */
 export class SimulatedCardTopUpDto {
   /** Exact decimal string between 5.00 and 10,000.00 EGP (DEC-01, AMB-03). */
+  @ApiProperty({
+    description: 'Top-up amount in EGP (exact decimal string between 5.00 and 10000.00)',
+    pattern: '^\\d+(\\.\\d{1,2})?$',
+    example: '1000.00',
+  })
   @IsString()
   @Matches(DECIMAL_AMOUNT_PATTERN, {
     message:
@@ -35,22 +41,47 @@ export class SimulatedCardTopUpDto {
   })
   amount!: string;
 
+  @ApiProperty({
+    description: 'Simulated test card PAN (Luhn-valid 13–19 digits; 4111111111111111 succeeds, 4000000000000002 declines)',
+    minLength: 13,
+    maxLength: 19,
+    example: '4111111111111111',
+  })
   @IsString()
   @Length(13, 19)
   cardPan!: string;
 
+  @ApiProperty({
+    description: 'Card expiry month (1–12)',
+    type: 'integer',
+    minimum: 1,
+    maximum: 12,
+    example: 12,
+  })
   @Type(() => Number)
   @IsInt()
   @Min(1)
   @Max(12)
   expiryMonth!: number;
 
+  @ApiProperty({
+    description: 'Card expiry four-digit year (2025–2099)',
+    type: 'integer',
+    minimum: 2025,
+    maximum: 2099,
+    example: 2030,
+  })
   @Type(() => Number)
   @IsInt()
   @Min(2025)
   @Max(2099)
   expiryYear!: number;
 
+  @ApiProperty({
+    description: '3- or 4-digit simulated card security code',
+    pattern: '^\\d{3,4}$',
+    example: '123',
+  })
   @IsString()
   @Matches(/^\d{3,4}$/, { message: 'cvv must be 3 or 4 digits' })
   cvv!: string;
@@ -60,11 +91,22 @@ export class SimulatedCardTopUpDto {
  * Validated input DTO for agent cash deposit top-ups (FR-04, US-07, UC-03, ASM-05).
  */
 export class AgentCashTopUpDto {
+  @ApiProperty({
+    description: 'Registered PayLink mobile phone number of the recipient customer',
+    minLength: 10,
+    maxLength: 20,
+    example: '01012345678',
+  })
   @IsString()
   @Length(10, 20)
   customerPhoneNumber!: string;
 
   /** Exact decimal string between 5.00 and 10,000.00 EGP (DEC-01, AMB-03). */
+  @ApiProperty({
+    description: 'Cash deposit amount in EGP transferred from agent wallet to customer wallet (5.00–10000.00)',
+    pattern: '^\\d+(\\.\\d{1,2})?$',
+    example: '500.00',
+  })
   @IsString()
   @Matches(DECIMAL_AMOUNT_PATTERN, {
     message:
@@ -77,10 +119,20 @@ export class AgentCashTopUpDto {
  * Validated query DTO for paginated wallet funding history.
  */
 export class ListWalletFundingsQueryDto extends PaginationQueryDto {
+  @ApiPropertyOptional({
+    description: 'Filter funding history by funding mechanism',
+    enum: WalletFundingType,
+    enumName: 'WalletFundingType',
+  })
   @IsOptional()
   @IsEnum(WalletFundingType)
   transactionType?: WalletFundingType;
 
+  @ApiPropertyOptional({
+    description: 'Filter funding history by funding status',
+    enum: WalletFundingStatus,
+    enumName: 'WalletFundingStatus',
+  })
   @IsOptional()
   @IsEnum(WalletFundingStatus)
   status?: WalletFundingStatus;

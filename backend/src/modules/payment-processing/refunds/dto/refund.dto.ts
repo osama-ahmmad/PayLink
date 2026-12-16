@@ -1,3 +1,4 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEnum, IsOptional, IsString, Length, Matches } from 'class-validator';
 import { PaginationQueryDto } from '../../../../common/dto/pagination-query.dto.js';
 import {
@@ -17,12 +18,23 @@ import {
  * are retained and original Payment.status remains COMPLETED.
  */
 export class CreateCompletedPaymentRefundDto {
+  @ApiProperty({
+    description: 'ID of the COMPLETED payment to refund (positive integer string)',
+    pattern: '^[1-9]\\d*$',
+    example: '901',
+  })
   @IsString()
   @Matches(POSITIVE_BIGINT_STRING_PATTERN, {
     message: 'paymentId must be a positive integer string',
   })
   paymentId!: string;
 
+  @ApiPropertyOptional({
+    description: 'Optional linked dispute ticket ID (positive integer string)',
+    pattern: '^[1-9]\\d*$',
+    nullable: true,
+    example: '501',
+  })
   @IsOptional()
   @IsString()
   @Matches(POSITIVE_BIGINT_STRING_PATTERN, {
@@ -30,12 +42,23 @@ export class CreateCompletedPaymentRefundDto {
   })
   disputeTicketId?: string | null;
 
+  @ApiProperty({
+    description: 'Audit justification for issuing the completed-payment refund',
+    minLength: 5,
+    maxLength: 500,
+    example: 'Approved customer refund request for erroneous meter payment',
+  })
   @IsString()
   @Length(5, 500)
   reason!: string;
 }
 
 export class ListRefundsQueryDto extends PaginationQueryDto {
+  @ApiPropertyOptional({
+    description: 'Filter refund transactions by original payment ID (positive integer string)',
+    pattern: '^[1-9]\\d*$',
+    example: '901',
+  })
   @IsOptional()
   @IsString()
   @Matches(POSITIVE_BIGINT_STRING_PATTERN, {
@@ -43,6 +66,11 @@ export class ListRefundsQueryDto extends PaginationQueryDto {
   })
   paymentId?: string;
 
+  @ApiPropertyOptional({
+    description: 'Filter refund transactions by refund status',
+    enum: RefundStatus,
+    enumName: 'RefundStatus',
+  })
   @IsOptional()
   @IsEnum(RefundStatus)
   status?: RefundStatus;

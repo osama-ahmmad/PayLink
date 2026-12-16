@@ -1,3 +1,4 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsBoolean,
@@ -17,16 +18,30 @@ import {
  * Validated input DTO for configuring a biller promotion (FR-16, FR-24, US-31, APR-08).
  */
 export class ConfigurePromotionDto {
+  @ApiProperty({
+    description: 'Target biller ID (positive integer string)',
+    pattern: '^[1-9]\\d*$',
+    example: '1',
+  })
   @IsString()
   @Matches(POSITIVE_BIGINT_STRING_PATTERN, {
     message: 'billerId must be a positive integer string',
   })
   billerId!: string;
 
+  @ApiProperty({
+    description: 'Whether the promotional fee override is currently enabled',
+    example: true,
+  })
   @IsBoolean()
   isPromoActive!: boolean;
 
   /** Exact decimal string override (e.g., "0.00" per BR-FEE-04). */
+  @ApiProperty({
+    description: 'Promotional fee override in EGP (e.g., "0.00" for zero-fee campaign per BR-FEE-04)',
+    pattern: '^\\d+(\\.\\d{1,2})?$',
+    example: '0.00',
+  })
   @IsString()
   @Matches(DECIMAL_AMOUNT_PATTERN, {
     message:
@@ -34,9 +49,19 @@ export class ConfigurePromotionDto {
   })
   promoFeeOverride!: string;
 
+  @ApiProperty({
+    description: 'UTC ISO-8601 start timestamp of the promotional window',
+    format: 'date-time',
+    example: '2026-12-01T00:00:00.000Z',
+  })
   @IsDateString()
   promoStartsAt!: string;
 
+  @ApiProperty({
+    description: 'UTC ISO-8601 end timestamp of the promotional window (must be after promoStartsAt)',
+    format: 'date-time',
+    example: '2026-12-31T23:59:59.000Z',
+  })
   @IsDateString()
   promoEndsAt!: string;
 }
@@ -45,6 +70,11 @@ export class ConfigurePromotionDto {
  * Validated query DTO for listing configured promotions (Admin).
  */
 export class ListPromotionsQueryDto extends PaginationQueryDto {
+  @ApiPropertyOptional({
+    description: 'Filter promotions by biller ID (positive integer string)',
+    pattern: '^[1-9]\\d*$',
+    example: '1',
+  })
   @IsOptional()
   @IsString()
   @Matches(POSITIVE_BIGINT_STRING_PATTERN, {
@@ -52,6 +82,11 @@ export class ListPromotionsQueryDto extends PaginationQueryDto {
   })
   billerId?: string;
 
+  @ApiPropertyOptional({
+    description: 'Filter promotions by active flag',
+    type: 'boolean',
+    example: true,
+  })
   @IsOptional()
   @Transform(({ value }) => {
     if (value === 'true' || value === true) return true;

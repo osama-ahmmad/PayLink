@@ -1,3 +1,4 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEnum, IsOptional, IsString, Matches } from 'class-validator';
 import { PaginationQueryDto } from '../../../../common/dto/pagination-query.dto.js';
 import {
@@ -14,6 +15,11 @@ import {
  * Query DTO for listing the authenticated user's own bill inquiries (FR-08).
  */
 export class ListBillInquiriesQueryDto extends PaginationQueryDto {
+  @ApiPropertyOptional({
+    description: 'Filter inquiries by biller ID (positive integer string)',
+    pattern: '^[1-9]\\d*$',
+    example: '1',
+  })
   @IsOptional()
   @IsString()
   @Matches(POSITIVE_BIGINT_STRING_PATTERN, {
@@ -21,6 +27,11 @@ export class ListBillInquiriesQueryDto extends PaginationQueryDto {
   })
   billerId?: string;
 
+  @ApiPropertyOptional({
+    description: 'Filter inquiries by inquiry lifecycle status',
+    enum: BillInquiryStatus,
+    enumName: 'BillInquiryStatus',
+  })
   @IsOptional()
   @IsEnum(BillInquiryStatus)
   status?: BillInquiryStatus;
