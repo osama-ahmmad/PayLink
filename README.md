@@ -216,6 +216,14 @@ PayLink/
 
 ## Project Documentation
 
+- **Phase 2 Final Submission Package (`docs/submission/`):**
+  - [Final Technical Report (PDF)](docs/submission/FINAL_REPORT.pdf) · [Editable Markdown Source](docs/submission/FINAL_REPORT.md)
+  - [Five Design Patterns Catalogue & AI Refactoring Critique](docs/submission/DESIGN_PATTERNS_CATALOGUE.md)
+  - [Deployment Options Comparison (One Page)](docs/submission/DEPLOYMENT_COMPARISON.md)
+  - [Demo Recording Guide (8-Minute Script)](docs/submission/DEMO_RECORDING_GUIDE.md)
+  - [Phase 2 Submission Checklist](docs/submission/SUBMISSION_CHECKLIST.md)
+- **QA Automation & Security Reports (`docs/qa/`):**
+  - [QA Execution Guide](docs/qa/QA_EXECUTION_GUIDE.md) · [QA Coverage & Readiness Report](docs/qa/QA_COVERAGE_AND_READINESS_REPORT.md) · [Complete API Inventory](docs/qa/API_INVENTORY.md) · [RBAC Permission Matrix](docs/qa/ROLE_PERMISSION_MATRIX.md)
 - [Requirements Specification](docs/requirements.md) — Functional/non-functional requirements, user stories, business rules, and traceability.
 - [Architecture Decision Records](docs/adr/) — [ADR-001 (Architecture Style)](docs/adr/ADR-001-architecture-style.md), [ADR-002 (Outbox & Redis Streams Broker)](docs/adr/ADR-002-notification-broker-and-outbox-worker.md), [ADR-003 (Data Ownership & Double-Entry Ledger)](docs/adr/ADR-003-data-ownership-and-ledger.md).
 - [Quality Attribute Analysis](docs/QUALITY_ANALYSIS.md) — Performance, availability, and modifiability trade-offs.
