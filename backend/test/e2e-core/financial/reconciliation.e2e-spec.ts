@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/app.setup.js';
+import { AppModule } from '../../../src/app.module.js';
+import { configureApp } from '../../../src/app.setup.js';
 import {
   AccountStatus,
   BillerProtocol,
@@ -15,15 +15,15 @@ import {
   SettlementFileStatus,
   UserRole,
   VerificationTier,
-} from '../src/common/enums/domain.enums.js';
-import { DomainErrorCode } from '../src/common/exceptions/domain.exception.js';
-import { Prisma } from '../src/generated/prisma/client.js';
-import { hashPassword } from '../src/modules/identity-administration/users/utils/password-hasher.util.js';
-import { AuditService } from '../src/modules/supporting/audit/audit.service.js';
-import { ReconciliationEventConsumer } from '../src/modules/wallet-financial/reconciliation/events/reconciliation-event.consumer.js';
-import { RECONCILIATION_EVENT_TYPES } from '../src/modules/wallet-financial/reconciliation/interfaces/reconciliation-events.interface.js';
-import { PrismaService } from '../src/prisma/prisma.service.js';
-import { createE2eTestIds } from './helpers/e2e-test-ids.js';
+} from '../../../src/common/enums/domain.enums.js';
+import { DomainErrorCode } from '../../../src/common/exceptions/domain.exception.js';
+import { Prisma } from '../../../src/generated/prisma/client.js';
+import { hashPassword } from '../../../src/modules/identity-administration/users/utils/password-hasher.util.js';
+import { AuditService } from '../../../src/modules/supporting/audit/audit.service.js';
+import { ReconciliationEventConsumer } from '../../../src/modules/wallet-financial/reconciliation/events/reconciliation-event.consumer.js';
+import { RECONCILIATION_EVENT_TYPES } from '../../../src/modules/wallet-financial/reconciliation/interfaces/reconciliation-events.interface.js';
+import { PrismaService } from '../../../src/prisma/prisma.service.js';
+import { createE2eTestIds } from '../../helpers/e2e-test-ids.js';
 
 function sha256(content: string): string {
   return createHash('sha256').update(content, 'utf8').digest('hex');

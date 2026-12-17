@@ -1,21 +1,21 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/app.setup.js';
+import { AppModule } from '../../../src/app.module.js';
+import { configureApp } from '../../../src/app.setup.js';
 import {
   AccountStatus,
   ActorType,
   KycStatus,
   UserRole,
   VerificationTier,
-} from '../src/common/enums/domain.enums.js';
-import { serializeApiValue } from '../src/common/utils/serialization.util.js';
-import { Prisma } from '../src/generated/prisma/client.js';
-import { hashPassword } from '../src/modules/identity-administration/users/utils/password-hasher.util.js';
-import { AuditService } from '../src/modules/supporting/audit/audit.service.js';
-import { PrismaService } from '../src/prisma/prisma.service.js';
-import { createE2eTestIds } from './helpers/e2e-test-ids.js';
+} from '../../../src/common/enums/domain.enums.js';
+import { serializeApiValue } from '../../../src/common/utils/serialization.util.js';
+import { Prisma } from '../../../src/generated/prisma/client.js';
+import { hashPassword } from '../../../src/modules/identity-administration/users/utils/password-hasher.util.js';
+import { AuditService } from '../../../src/modules/supporting/audit/audit.service.js';
+import { PrismaService } from '../../../src/prisma/prisma.service.js';
+import { createE2eTestIds } from '../../helpers/e2e-test-ids.js';
 
 describe('AuditModule (PostgreSQL Integration & E2E)', () => {
   let app: INestApplication;

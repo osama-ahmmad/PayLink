@@ -3,13 +3,13 @@ import { resolve } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/app.setup.js';
+import { AppModule } from '../../../src/app.module.js';
+import { configureApp } from '../../../src/app.setup.js';
 import {
   BEARER_AUTH_NAME,
   SWAGGER_JSON_PATH,
   SWAGGER_UI_PATH,
-} from '../src/common/swagger/swagger.config.js';
+} from '../../../src/common/swagger/swagger.config.js';
 
 describe('OpenAPI / Swagger Documentation (e2e)', () => {
   let app: INestApplication;

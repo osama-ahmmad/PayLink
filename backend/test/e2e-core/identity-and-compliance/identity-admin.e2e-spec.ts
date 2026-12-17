@@ -1,18 +1,18 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { AppModule } from '../src/app.module.js';
-import { configureApp } from '../src/app.setup.js';
+import { AppModule } from '../../../src/app.module.js';
+import { configureApp } from '../../../src/app.setup.js';
 import {
   AccountStatus,
   KycStatus,
   KycSubmissionStatus,
   UserRole,
   VerificationTier,
-} from '../src/common/enums/domain.enums.js';
-import { hashPassword } from '../src/modules/identity-administration/users/utils/password-hasher.util.js';
-import { PrismaService } from '../src/prisma/prisma.service.js';
-import { createE2eTestIds } from './helpers/e2e-test-ids.js';
+} from '../../../src/common/enums/domain.enums.js';
+import { hashPassword } from '../../../src/modules/identity-administration/users/utils/password-hasher.util.js';
+import { PrismaService } from '../../../src/prisma/prisma.service.js';
+import { createE2eTestIds } from '../../helpers/e2e-test-ids.js';
 
 describe('Identity & Administration (e2e)', () => {
   let app: INestApplication;
