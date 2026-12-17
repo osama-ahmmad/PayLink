@@ -1,5 +1,35 @@
 # PayLink — Project Status & Enhancement Roadmap
 
+**Latest Update:** 2026-12-17 (Branch `feat/phase2-ci-cd-deployment`, based on `main` `92c3221` / PR #57)
+**Historical Baseline Below:** 2026-12-11 (`5c76589`, PR #42)
+
+---
+
+## 0. Phase 2 Progress Update (2026-12-17)
+
+Since the 2026-12-11 baseline below, the team merged **PRs #43–#57** into `main` (`92c3221`), completing nearly all Phase 2 backend, testing, architecture, and integration requirements:
+
+| Phase 2 Area | Status | Evidence |
+|---|---|---|
+| Core Cross-Module Integration & Concurrency Fixes | **Completed (`main`)** | `PaymentsModule` wired to real `LedgerService`, `BillerAdapterFactory`, `BillInquiriesService`, `FraudService`, `AuditService`, `NotificationsService`; DEF-13 SMS phone resolution merged (PR #55). |
+| Supporting Modules (`Audit`, `Fraud`, `Notifications`, `Reconciliation`, `Promotions`) | **Completed (`main`)** | All 17 bounded domain modules implemented & tested; 6+ design patterns in production code (Adapter, Factory, Strategy, State, Chain of Responsibility, Observer/Event-Driven). |
+| OpenAPI / Swagger Documentation | **Completed (`main`)** | Live Swagger UI (`/api/docs`), OpenAPI JSON (`/api/docs-json`), and static `docs/openapi.json` (17 controllers, 65 paths, 78 operations, 104 schemas). |
+| Mock Biller Servers & ElectroCo API v2 Change Request | **Completed (`main`, PR #56)** | Containerized `mock-electroco` (v2 piasters + HMAC-SHA256), `mock-aquaco` (SOAP/XML), `mock-topupnet` (async + signed callback); `NFR-MOD-01` isolation proved via `git diff --stat`. |
+| Event-Driven Broker Evolution (`Notifications` & `Reconciliation`) | **Completed (`main`, PR #54)** | Shared `RedisStreamsClient`, transactional outbox relays, standalone `notification-worker` and `reconciliation-worker` in `docker-compose.yml`. |
+| Architecture Deliverables (`ADR-001`..`ADR-003` & Quality Analysis) | **Completed (`main`, PR #57)** | `docs/adr/ADR-001`..`ADR-003`, `docs/QUALITY_ANALYSIS.md`, synchronized `MODULE_CATALOG.md` & `API_ENDPOINT_INVENTORY.md`. |
+| **CI/CD Coverage Gate, Docker Migrations, Health Checks, Local CD & Rollback** | **Implemented on `feat/phase2-ci-cd-deployment` (Local Static/Unit Verified; Full Docker/E2E Pending External Verification)** | `.github/workflows/ci.yml` (`>= 70%` V8 coverage gate, PostgreSQL 17 + Redis 7 E2E, all 5 Docker targets), `.github/workflows/deploy-local.yml`, one-shot `migrate` service, `GET /health/db` Compose probe, worker health checks, `scripts/{deploy-local,rollback-local,health-check,coverage-summary,verify-upgrade-rollback}.mjs`, `scripts/devops-scripts.test.mjs`, `docs/DEPLOYMENT_ROLLBACK.md`, `docs/testing/TEAMMATE_DOCKER_VERIFICATION_GUIDE.md`, and rewritten `README.md`. *(Local Windows Docker Desktop hit a BuildKit/bbolt panic during final verification; see Teammate Docker Verification Guide.)* |
+
+### Remaining Student Brief Deliverables Before Final Submission (`final` Tag)
+1. **Teammate Docker & E2E Execution:** Execute [TEAMMATE_DOCKER_VERIFICATION_GUIDE.md](testing/TEAMMATE_DOCKER_VERIFICATION_GUIDE.md) on a working Docker host and confirm green GitHub Actions CI + `verify-compose-deployment` runs.
+2. **One-Page Deployment Comparison:** Compare local Docker Compose deployment against two cloud options (cost, scaling, risk) (Brief Phase 2 #7).
+3. **Design Pattern Catalogue:** Compile problem, code before, AI prompt/answer, critique, final code, and folder mapping for all 5+ patterns (Brief Phase 2 #3).
+4. **Performance Benchmark (`NFR-PERF-01`):** Execute and record the 60-second `100 req/s` k6/JMeter load test against the live Compose stack (`backend/test/performance/`).
+5. **Final Report (max 15 pages), 8-Minute Demo Video, and `final` Git Tag** (Brief Phase 2 #8–#9).
+
+---
+
+## Historical Baseline Snapshot (2026-12-11 — Commit `5c76589`)
+
 **Document Date:** 2026-12-11
 **Baseline:** Repository state as of commit `5c76589` (`Merge pull request #42 from osama-ahmmad/feat/wallet-financial`), audited against the **PayLink Year Work Project — Student Brief** (Phase 2 deadline: **Friday 18 December**; Individual discussions: **Saturday 19 December**).
 

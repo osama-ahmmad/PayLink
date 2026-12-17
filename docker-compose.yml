@@ -1,11 +1,39 @@
 services:
 
-  # NestJS Application
-  app:
+  # One-shot Database Migration Runner (Prisma 7 migrate deploy)
+  # Runs once after PostgreSQL is healthy and exits 0 before app/workers start.
+  # Never resets the database or destroys financial data.
+  migrate:
+    image: paylink-migrator:${PAYLINK_IMAGE_TAG:-latest}
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: migrator
 
+    restart: "no"
+
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-paylink_user}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-paylink}?schema=public
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+    networks:
+      - paylink-network
+
+
+  # NestJS Application
+  app:
+    image: paylink-backend:${PAYLINK_IMAGE_TAG:-latest}
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: production
+
+    init: true
+    stop_grace_period: 5s
     restart: unless-stopped
 
     ports:
@@ -32,6 +60,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       mock-electroco:
@@ -47,12 +77,12 @@ services:
           "CMD",
           "node",
           "-e",
-          "fetch('http://127.0.0.1:3000/').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+          "fetch('http://127.0.0.1:3000/health/db').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
         ]
       interval: 10s
       timeout: 3s
       retries: 5
-      start_period: 10s
+      start_period: 15s
 
     networks:
       - paylink-network
@@ -90,12 +120,15 @@ services:
       - paylink-network
 
 
-  # Mock Biller: ElectroCo (REST/JSON synchronous)
+  # Mock Biller: ElectroCo (REST/JSON v2 synchronous + HMAC-SHA256)
   mock-electroco:
+    image: paylink-mock-electroco:${PAYLINK_IMAGE_TAG:-latest}
     build:
       context: ./mock-billers
       dockerfile: electroco/Dockerfile
 
+    init: true
+    stop_grace_period: 5s
     restart: unless-stopped
 
     ports:
@@ -125,10 +158,13 @@ services:
 
   # Mock Biller: AquaCo (SOAP-style XML over HTTP)
   mock-aquaco:
+    image: paylink-mock-aquaco:${PAYLINK_IMAGE_TAG:-latest}
     build:
       context: ./mock-billers
       dockerfile: aquaco/Dockerfile
 
+    init: true
+    stop_grace_period: 5s
     restart: unless-stopped
 
     ports:
@@ -158,10 +194,13 @@ services:
 
   # Mock Biller: TopUpNet (REST/JSON asynchronous + signed HMAC callback)
   mock-topupnet:
+    image: paylink-mock-topupnet:${PAYLINK_IMAGE_TAG:-latest}
     build:
       context: ./mock-billers
       dockerfile: topupnet/Dockerfile
 
+    init: true
+    stop_grace_period: 5s
     restart: unless-stopped
 
     ports:
@@ -218,10 +257,14 @@ services:
 
   # Standalone Notifications Outbox Relay & Retry Worker (ADR-002)
   notification-worker:
+    image: paylink-backend:${PAYLINK_IMAGE_TAG:-latest}
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: production
 
+    init: true
+    stop_grace_period: 5s
     restart: unless-stopped
 
     command: ["node", "dist/worker/notifications.worker.js"]
@@ -237,8 +280,17 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
+
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1 && nc -z db 5432 && nc -z redis 6379"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
 
     networks:
       - paylink-network
@@ -246,10 +298,14 @@ services:
 
   # Standalone Reconciliation Outbox Relay & Broker Consumer Worker (ADR-002)
   reconciliation-worker:
+    image: paylink-backend:${PAYLINK_IMAGE_TAG:-latest}
     build:
       context: ./backend
       dockerfile: Dockerfile
+      target: production
 
+    init: true
+    stop_grace_period: 5s
     restart: unless-stopped
 
     command: ["node", "dist/worker/reconciliation.worker.js"]
@@ -270,8 +326,17 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
+
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1 && nc -z db 5432 && nc -z redis 6379"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
 
     networks:
       - paylink-network
