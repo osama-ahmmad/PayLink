@@ -2,261 +2,223 @@
 
 **Digital wallet and utility bill-payment backend**
 
-PayLink is a team software project for a backend service that will let customers
-pay utility bills using a digital wallet. The project is designed around
-reliable payment processing, accurate financial records, and integrations with
-external billers.
+PayLink is a backend system for utility bill payments (electricity, water, mobile top-up, and internet) funded from customer and agent digital wallets in EGP. It enforces double-entry ledger accounting, exact decimal arithmetic, strict payment state-machine transitions, pre-hold fraud & velocity checks, multi-protocol external biller integrations (including ElectroCo API v2 with HMAC-SHA256 signing and piaster conversion), and asynchronous Redis Streams workers for notifications and settlement reconciliation.
 
-> [!IMPORTANT]
-> **Implementation status:** The backend foundation is complete and ready for parallel
-> Core Module development on NestJS 12, TypeScript (ESM), and Prisma 7 with PostgreSQL 17.
-> The finalized 25-table Prisma schema, initial PostgreSQL migration, shared validation/error/transaction
-> contracts, 16 organized domain modules (4 ownership groups + supporting), and Postman Native Git
-> collections are in place. Two HTTP endpoints are currently live (`GET /` and `GET /health/db`), while all new business endpoints mount under `/api/v1` with standard success/error envelopes;
-> see [docs/backend/TEAM_START_GUIDE.md](docs/backend/TEAM_START_GUIDE.md) and [docs/backend/API_STANDARDS.md](docs/backend/API_STANDARDS.md) to begin implementing your assigned module.
+---
 
-## Contents
+## Quickstart (Two Commands)
 
-- [Project at a glance](#project-at-a-glance)
-- [How the designed system works](#how-the-designed-system-works)
-- [Get started](#get-started)
-- [Run with Docker Compose](#run-with-docker-compose)
-- [Development and testing](#development-and-testing)
-- [How the backend currently works](#how-the-backend-currently-works)
-- [Repository map](#repository-map)
-- [Team workflow](#team-workflow)
-- [Project documentation](#project-documentation)
+Run the entire 9-service PayLink stack (PostgreSQL 17, automated Prisma migrations, Redis 7, NestJS API, 3 mock billers, and 2 async workers) from a clean clone in **two commands**:
 
-## Project at a glance
-
-| Area | Details |
-|---|---|
-| Product | Backend API for digital wallets and utility bill payments |
-| Current backend | Node.js 26, NestJS 12, TypeScript (ESM), Vitest 5 |
-| Data store | PostgreSQL 17 via Prisma 7 (`@prisma/adapter-pg`); live probe at `GET /health/db` |
-| Local development | npm scripts in `backend/` |
-| Container setup | Docker Compose starts the backend (`:3000`) and PostgreSQL 17 (`:5433`) |
-| Current API | `GET /` (`Hello World!`) and `GET /health/db` (`{ status, database }`) |
-| Client applications | Mobile, agent, and admin user interfaces are outside the current backend project scope |
-
-### Designed user roles
-
-The requirements describe four main human roles. These workflows are planned;
-they are not available through the current API.
-
-| Role | Intended responsibilities |
-|---|---|
-| Customer | Register, manage a wallet, top up funds, inquire about and pay bills, view payment history, and request a refund |
-| Agent | Assist customers with bill payments and accept cash for wallet top-ups |
-| Support employee | Review account verification, investigate payment issues, search payment history, and approve eligible refunds |
-| Administrator | Manage billers, service information, fees, promotions, and operational settings |
-
-## How the designed system works
-
-The following describes the target payment workflow in the requirements and
-design documents—not implemented application behavior.
-
-1. A customer or agent selects a biller and submits the details needed to
-   inquire about a bill.
-2. PayLink is intended to validate the request, retrieve the bill amount, and
-   calculate the applicable service fee.
-3. When payment is requested, the system is intended to validate the wallet
-   balance and payment limits, prevent duplicate requests with an idempotency
-   key, and place the total amount on hold.
-4. PayLink sends the payment to the selected biller adapter. A confirmed
-   payment is finalized in the ledger and marked complete.
-5. If the biller rejects the payment, the held funds are intended to be
-   released. If the biller times out, the payment becomes `Unknown` and funds
-   remain held until a callback or reconciliation can confirm its outcome.
-6. Payment events are intended to be auditable and to trigger customer
-   notifications. Support can investigate exceptions and handle eligible
-   refund requests.
-
-The wider planned scope includes wallet top-ups, biller catalog management,
-fee and agent commission calculation, fraud and transaction limits, refunds,
-notifications, and daily settlement reconciliation. See the [requirements
-document](docs/requirements.md) for acceptance criteria and priorities.
-
-## Get started
-
-### Prerequisites
-
-- Git
-- Node.js `26.13.1` and npm (the version used by CI)
-- Docker Desktop with Docker Compose, if you want to run the container setup
-
-### Install and run the backend
-
-Clone the team's repository, open a terminal at the repository root, then run:
-
-```powershell
-Set-Location backend
-npm ci
-npm run start:dev
+**macOS / Linux (Bash):**
+```bash
+cp .env.example .env
+docker compose up --build -d
 ```
 
-`npm ci` installs the exact dependency versions recorded in
-`backend/package-lock.json`. The development server watches for code changes
-and listens on port `3000` by default.
-
-Open [http://localhost:3000/](http://localhost:3000/) to check the current
-endpoint. It should return:
-
-```text
-Hello World!
-```
-
-To stop the development server, press `Ctrl+C` in its terminal.
-
-## Run with Docker Compose
-
-Docker Compose starts two services:
-
-- `app`: the NestJS backend, exposed on `localhost:3000` by default.
-- `db`: PostgreSQL 17, exposed on `localhost:5433` by default.
-
-The current backend does not connect to the database; the database service is
-provided for the project setup as it develops.
-
-From the repository root, create a local `.env` file:
-
+**Windows (PowerShell):**
 ```powershell
 Copy-Item .env.example .env
+docker compose up --build -d
 ```
 
-On macOS or Linux, use `cp .env.example .env` instead. Set
-`POSTGRES_PASSWORD` in `.env` to a local development password, then start the
-services from the repository root:
+> **Security Note:** `.env.example` contains local-only placeholder secrets that satisfy startup environment validation so the stack boots immediately for local development and evaluation. Replace `POSTGRES_PASSWORD`, `JWT_SECRET`, `BILLER_CALLBACK_SECRET`, and `ELECTROCO_SIGNING_SECRET` in `.env` before exposing or deploying outside localhost. Never commit `.env`.
 
-```powershell
-docker compose up --build
+### Verify the Running Stack
+
+```bash
+# Automated full-stack health verifier (checks migrate exit=0, all 8 healthy services, and HTTP probes)
+node scripts/health-check.mjs
 ```
 
-To stop the services:
+Or check endpoints directly:
 
-```powershell
+| Check | URL | Expected Result |
+|---|---|---|
+| Database & App Readiness | [http://localhost:3000/health/db](http://localhost:3000/health/db) | `HTTP 200` `{"status":"ok","database":"up"}` |
+| Root Liveness | [http://localhost:3000/](http://localhost:3000/) | `HTTP 200` `Hello World!` |
+| Interactive Swagger UI | [http://localhost:3000/api/docs](http://localhost:3000/api/docs) | Swagger UI for all 78 OpenAPI 3.0 operations |
+| Live OpenAPI JSON | [http://localhost:3000/api/docs-json](http://localhost:3000/api/docs-json) | OpenAPI 3.0.0 schema (65 paths, 78 operations, 104 schemas) |
+| Mock ElectroCo (v2 REST) | [http://localhost:4001/health](http://localhost:4001/health) | `HTTP 200` |
+| Mock AquaCo (SOAP/XML) | [http://localhost:4002/health](http://localhost:4002/health) | `HTTP 200` |
+| Mock TopUpNet (Async REST) | [http://localhost:4003/health](http://localhost:4003/health) | `HTTP 200` |
+
+To stop the stack while **preserving** PostgreSQL and Redis data volumes:
+
+```bash
 docker compose down
 ```
 
-The PostgreSQL data volume is retained when the services stop. The `.env` file
-is ignored by Git; do not commit local environment files or credentials.
+---
 
-### Docker Compose environment variables
+## Prerequisites
+
+- **Docker Engine / Docker Desktop** with **Docker Compose v2+** (required for the containerized stack).
+- **Node.js `26.13.1`** and **npm** (matches CI; required for running local tests, linters, or non-Docker development).
+
+---
+
+## Architecture Overview
+
+PayLink follows a **Layered / Hexagonal Modular Monolith** evolved with **event-driven asynchronous workers** via the PostgreSQL Transactional Outbox pattern and Redis Streams ([ADR-001](docs/adr/ADR-001-architecture-style.md), [ADR-002](docs/adr/ADR-002-notification-broker-and-outbox-worker.md), [ADR-003](docs/adr/ADR-003-data-ownership-and-ledger.md)):
+
+- **Runtime Stack:** Node.js 26, NestJS 12, TypeScript 6 (ESM), Prisma 7 (`@prisma/adapter-pg`, `backend/prisma7.config.ts`), PostgreSQL 17, Redis 7 Streams, Vitest 5 (`@vitest/coverage-v8`).
+- **Database:** 25-table relational schema (`backend/prisma/schema.prisma`) with 4 versioned SQL migrations, 29 enums, 11 domain `CHECK` constraints, and PostgreSQL immutability triggers protecting ledger and audit tables.
+- **17 Bounded Domain Modules (`backend/src/modules/`):**
+  - `identity-administration/` — `auth`, `users`, `kyc`, `limits`
+  - `biller-management/` — `billers` (Adapter + Factory for ElectroCo v2, AquaCo, TopUpNet, NetCo), `bill-inquiries`
+  - `wallet-financial/` — `wallets`, `ledger` (immutable double-entry), `fees` (Strategy pattern), `reconciliation` (CSV parsers + Redis Streams worker)
+  - `payment-processing/` — `payments` (State pattern + idempotency + retries), `refunds`, `disputes`
+  - `supporting/` — `audit` (immutable sanitized log), `fraud` (Chain of Responsibility), `notifications` (Observer + Transactional Outbox + Redis Streams worker), `promotions`
+- **API Surface:** 78 documented REST endpoints across 65 paths mounted under `/api/v1` (with `GET /` and `GET /health/db` excluded for infrastructure health probes), plus static OpenAPI export at [docs/openapi.json](docs/openapi.json).
+
+---
+
+## Main Services (`docker-compose.yml`)
+
+| Service | Image / Build | Host Port | Role & Startup Dependencies | Health Check |
+|---|---|---|---|---|
+| `db` | `postgres:17-alpine` | `127.0.0.1:5433` → `5432` | Primary relational database (`postgres_data` volume) | `pg_isready` |
+| `redis` | `redis:7-alpine` | `127.0.0.1:6379` → `6379` | Redis Streams broker with AOF (`redis_data` volume) | `redis-cli ping` |
+| `migrate` | `paylink-migrator` (`backend/Dockerfile`, target `migrator`) | — | One-shot `prisma migrate deploy` after `db` is healthy (`restart: "no"`) | Exits `0` (`service_completed_successfully`) |
+| `app` | `paylink-backend` (`backend/Dockerfile`, target `production`) | `127.0.0.1:3000` → `3000` | NestJS HTTP API + Swagger UI; waits for `db`, `migrate`, `redis`, and all 3 mock billers | `GET http://127.0.0.1:3000/health/db` |
+| `notification-worker` | `paylink-backend` (`dist/worker/notifications.worker.js`) | — | Standalone Notifications outbox relay & retry worker (`ADR-002`); waits for `db`, `migrate`, `redis` | PID 1 + TCP check to `db:5432` & `redis:6379` |
+| `reconciliation-worker` | `paylink-backend` (`dist/worker/reconciliation.worker.js`) | — | Standalone Reconciliation outbox relay & broker consumer (`ADR-002`); waits for `db`, `migrate`, `redis` | PID 1 + TCP check to `db:5432` & `redis:6379` |
+| `mock-electroco` | `paylink-mock-electroco` (`mock-billers/electroco/Dockerfile`) | `127.0.0.1:4001` → `4001` | ElectroCo API v2 REST/JSON mock (piasters + HMAC-SHA256) | `GET /health` |
+| `mock-aquaco` | `paylink-mock-aquaco` (`mock-billers/aquaco/Dockerfile`) | `127.0.0.1:4002` → `4002` | AquaCo SOAP/XML mock server | `GET /health` |
+| `mock-topupnet` | `paylink-mock-topupnet` (`mock-billers/topupnet/Dockerfile`) | `127.0.0.1:4003` → `4003` | TopUpNet async REST mock + signed callback emitter | `GET /health` |
+
+---
+
+## Environment Configuration
+
+All variables are templated in [.env.example](.env.example) and validated on startup by [backend/src/config/env.validation.ts](backend/src/config/env.validation.ts):
 
 | Variable | Default | Purpose |
-|---|---:|---|
-| `APP_PORT` | `3000` | Host port for the API; the application listens on port `3000` inside its container |
-| `POSTGRES_HOST_PORT` | `5433` | Host port mapped to PostgreSQL's container port `5432` |
-| `POSTGRES_DB` | `paylink` | PostgreSQL database name |
-| `POSTGRES_USER` | `paylink_user` | PostgreSQL username |
-| `POSTGRES_PASSWORD` | Required | PostgreSQL password; set this in your local `.env` file |
+|---|---|---|
+| `APP_PORT` | `3000` | Host port mapped to the API container (`3000`) |
+| `POSTGRES_HOST_PORT` | `5433` | Host port mapped to PostgreSQL (`5432`) |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `paylink` / `paylink_user` / *(required)* | PostgreSQL connection settings |
+| `JWT_SECRET` | *(32+ chars in `.env`)* | HS256 JWT signing secret |
+| `JWT_EXPIRES_IN_SECONDS` | `3600` | Access token lifetime (60–86400s) |
+| `BILLER_CALLBACK_SECRET` | *(16+ chars in `.env`)* | Shared HMAC secret for TopUpNet async callbacks |
+| `ELECTROCO_SIGNING_SECRET` | *(16+ chars in `.env`)* | Shared HMAC-SHA256 secret for ElectroCo API v2 requests |
+| `REDIS_HOST_PORT` | `6379` | Host port mapped to Redis (`6379`) |
+| `MOCK_BILLER_NODE_ENV` | `development` | Enables mock failure/delay toggles (`production` disables them) |
+| `ELECTROCO_MOCK_PORT` / `AQUACO_MOCK_PORT` / `TOPUPNET_MOCK_PORT` | `4001` / `4002` / `4003` | Host ports for the three mock billers |
+| `NOTIFICATION_*` / `RECONCILIATION_*` | See `.env.example` | Worker poll intervals, retry counts, backoff delays, and Redis Streams keys |
+| `PAYLINK_IMAGE_TAG` | `latest` | Docker image tag used for versioned local deployments and rollbacks |
 
-For local development without Docker, the backend reads `PORT` and defaults to
-`3000`. `APP_PORT` is the Compose host-port setting; it does not change the
-backend's internal listening port.
+---
 
-## Development and testing
+## CI/CD, Local Deployment & Rollback
 
-Run these commands from the `backend` directory:
+### Continuous Integration (`.github/workflows/ci.yml`)
+On every push and pull request to `main`, GitHub Actions runs:
+1. `npm ci` (dependency install)
+2. `npm run db:validate` & `npm run db:generate` (Prisma 7 schema validation & client generation)
+3. `npm run lint` (ESLint) & `npm run typecheck` (`tsc --noEmit`) & `npm run build`
+4. `npm run test:cov` (Vitest unit tests with V8 coverage enforcement: **>= 70% lines** across `src/**/*.ts`, zero artificial exclusions) + Markdown summary published to `$GITHUB_STEP_SUMMARY` and `backend/coverage` uploaded as an artifact
+5. `npm run db:migrate:deploy` + `npm run test:e2e` against live **PostgreSQL 17** and **Redis 7** service containers (`REQUIRE_LIVE_REDIS=true`)
+6. `docker compose config --quiet` + Docker image builds for `paylink-backend`, `paylink-migrator`, `paylink-mock-electroco`, `paylink-mock-aquaco`, and `paylink-mock-topupnet`
+
+### Local Deployment, Upgrade & Rollback (`.github/workflows/deploy-local.yml`)
+- On every push to `main`, `verify-compose-deployment` executes the 8-scenario automated suite (`scripts/verify-upgrade-rollback.mjs`) on `ubuntu-latest`: clean deploy, migrations, health checks, upgrade, rollback, database persistence, and failed-deployment auto-recovery.
+- To deploy or upgrade locally on a team laptop (versioned image tags + automated health check + rollback tracking):
+  ```bash
+  node scripts/deploy-local.mjs --tag <release-tag>
+  ```
+- To roll back safely to the previous healthy application image without modifying PostgreSQL data or migrations:
+  ```bash
+  node scripts/rollback-local.mjs
+  ```
+- To run the full 8-scenario deployment/upgrade/rollback verification suite on a working Docker host (isolated project & ports; never runs `down -v`):
+  ```bash
+  node scripts/verify-upgrade-rollback.mjs
+  ```
+- Optional automatic local deployment via a registered self-hosted runner (`[self-hosted, paylink-local]`) is supported when `ENABLE_SELF_HOSTED_DEPLOY=true` is enabled in repository variables. See [docs/DEPLOYMENT_ROLLBACK.md](docs/DEPLOYMENT_ROLLBACK.md) for upgrade, rollback, migration safety, and troubleshooting instructions, and [docs/testing/TEAMMATE_DOCKER_VERIFICATION_GUIDE.md](docs/testing/TEAMMATE_DOCKER_VERIFICATION_GUIDE.md) for step-by-step teammate verification.
+
+---
+
+## Running Tests Locally
+
+Run commands from the `backend/` directory (install once with `npm ci`):
 
 | Command | Description |
 |---|---|
-| `npm run start` | Start the backend |
-| `npm run start:dev` | Start the backend in watch mode |
-| `npm run typecheck` | Run TypeScript type checking (`tsc --noEmit`) |
-| `npm run build` | Generate Prisma Client and compile backend to `dist/` |
-| `npm run start:prod` | Start the compiled backend |
-| `npm run lint` | Lint backend source and tests |
-| `npm test` | Run Vitest unit tests |
-| `npm run test:e2e` | Run end-to-end tests against PostgreSQL |
-| `npm run test:cov` | Run unit tests with coverage |
-| `npm run db:validate` | Validate `prisma/schema.prisma` |
-| `npm run db:generate` | Generate Prisma Client into `src/generated/prisma/` |
+| `npm run db:validate` | Validate `prisma/schema.prisma` via `prisma7.config.ts` |
+| `npm run lint` | Run ESLint across `src/` and `test/` |
+| `npm run typecheck` | Run TypeScript strict type checking (`tsc --noEmit`) |
+| `npm run build` | Generate Prisma Client and compile NestJS to `dist/` |
+| `npm test` | Run all Vitest unit test suites |
+| `npm run test:cov` | Run unit tests with V8 coverage and enforce `>= 70%` lines |
+| `npm run db:migrate:deploy` | Apply pending Prisma migrations to `DATABASE_URL` |
+| `npm run test:e2e` | Run all PostgreSQL 17 & Redis 7 E2E suites (requires running `db` and `redis`, e.g., `docker compose up -d db redis migrate`) |
+| `npm run docs:openapi` | Regenerate static [docs/openapi.json](docs/openapi.json) |
+| `npm run perf:k6:smoke` | Run k6 smoke benchmark against a running local stack |
 
-Before opening a pull request, run the database validation, typecheck, build, linter, and tests:
+To run E2E tests locally against the Docker Compose PostgreSQL and Redis containers:
 
-```powershell
-npm run db:validate
-npm run typecheck
-npm run build
-npm run lint
-npm test
+```bash
+docker compose up -d db redis migrate
+cd backend
+DATABASE_URL="postgresql://paylink_user:<POSTGRES_PASSWORD>@127.0.0.1:5433/paylink?schema=public" \
+REDIS_URL="redis://127.0.0.1:6379" \
+REQUIRE_LIVE_REDIS="true" \
 npm run test:e2e
 ```
 
-The GitHub Actions workflow runs Prisma generation/validation, typecheck, build, lint,
-unit tests, E2E tests against PostgreSQL 17, and Docker build verification.
+---
 
-## How the backend currently works
-
-The active application lives in `backend/`:
-
-1. `backend/src/main.ts` creates the NestJS application, enables shutdown hooks, registers `SafeHttpExceptionFilter`, and listens on `PORT` (`3000` by default).
-2. `backend/src/app.module.ts` registers shared infrastructure (`ConfigModule`, `PrismaModule`, `HealthModule`) and 17 domain modules organized under `backend/src/modules/` into four team ownership groups plus a supporting cross-cutting group:
-   - `identity-administration/` (**Shimaa**): `auth`, `users`, `kyc`, `limits`
-   - `biller-management/` (**Ahmed**): `billers`, `bill-inquiries`
-   - `wallet-financial/` (**Mohammed**): `wallets`, `ledger`, `fees`, `reconciliation` *(provisional)*
-   - `payment-processing/` (**Osama**): `payments`, `refunds`, `disputes`
-   - `supporting/` *(ownership pending)*: `audit`, `fraud`, `notifications`, `promotions`
-3. `backend/src/app.controller.ts` handles `GET /` (`Hello World!`).
-4. `backend/src/health/health.controller.ts` handles `GET /health/db` (executes `SELECT 1` via `PrismaService`).
-5. `backend/prisma/schema.prisma` and `backend/prisma/migrations/` define and deploy the finalized 25-table data model (29 enums, 39 FKs, 11 domain `CHECK` constraints).
-6. `backend/postman/` and `backend/.postman/` contain Postman Native Git v3 collections organized by system health and the four team ownership groups.
-
-## Repository map
+## Repository Structure
 
 ```text
 PayLink/
-├── .github/
-│   ├── workflows/ci.yml          # Build, lint, and unit-test workflow
-│   └── PULL_REQUEST_TEMPLATE.md  # Pull request checklist
+├── .github/workflows/
+│   ├── ci.yml                     # Lint, typecheck, >=70% coverage, PG+Redis E2E, all 4 Docker builds
+│   └── deploy-local.yml           # Main Compose verification + opt-in self-hosted local deploy
 ├── backend/
-│   ├── src/                      # Active NestJS application and unit tests
-│   ├── test/                     # End-to-end tests
-│   ├── Dockerfile                # Backend container image
-│   └── package.json              # Backend scripts and dependencies
+│   ├── prisma/                    # 25-table Prisma 7 schema & 4 immutable SQL migrations
+│   ├── src/                       # NestJS API, 17 domain modules, health probe, and 2 workers
+│   ├── test/                      # Unit, DB, API, E2E, and k6/JMeter performance suites
+│   ├── Dockerfile                 # Multi-stage build: builder, migrator, production
+│   └── prisma7.config.ts          # Prisma 7 CLI configuration
+├── mock-billers/
+│   ├── electroco/                 # REST/JSON v2 mock (piasters + HMAC-SHA256)
+│   ├── aquaco/                    # SOAP/XML mock
+│   └── topupnet/                  # Async REST + signed callback mock
+├── scripts/
+│   ├── lib/deploy-helpers.mjs     # Shared validation, health & state helpers
+│   ├── lib/verify-client.mjs      # Bounded API readiness, transient-only retry & persistence checks
+│   ├── coverage-summary.mjs       # Coverage Markdown reporter & >=70% gate check
+│   ├── deploy-local.mjs           # Tagged local Compose deploy/upgrade + auto-rollback
+│   ├── devops-scripts.test.mjs    # Automated unit & static CI/Compose invariant tests
+│   ├── health-check.mjs           # Container & live HTTP health verifier
+│   ├── rollback-local.mjs         # Safe image-tag rollback (preserves DB data)
+│   ├── verify-client.test.mjs     # Regression tests for readiness, retries, diagnostics & persistence
+│   └── verify-upgrade-rollback.mjs # 8-scenario isolated deploy/upgrade/rollback verifier
 ├── docs/
-│   ├── adr/                      # Reserved for architecture decisions
-│   ├── design/                   # Architecture and domain diagrams
-│   ├── prompt-log.md             # AI prompt and evaluation log
-│   └── requirements.md           # Scope, use cases, and acceptance criteria
-├── src/                          # Reserved for project source
-├── tests/                        # Reserved for project tests
-├── .env.example                  # Docker Compose environment template
-├── docker-compose.yml            # Backend and PostgreSQL services
-└── README.md
+│   ├── adr/                       # ADR-001, ADR-002, ADR-003
+│   ├── backend/                   # Module contracts, catalog, dependency map, API standards
+│   ├── database/                  # Schema design, data dictionary, decision register
+│   ├── design/                    # UML & architecture diagrams
+│   ├── testing/                   # API endpoint inventory, TDD evidence, audit reports
+│   ├── DEPLOYMENT_ROLLBACK.md     # Local CD, health check & rollback runbook
+│   ├── QUALITY_ANALYSIS.md        # Performance, availability & modifiability analysis
+│   ├── openapi.json               # Static OpenAPI 3.0 specification
+│   ├── prompt-log.md              # AI prompt engineering & critique log
+│   └── requirements.md            # Functional/NFR specifications & traceability
+├── docker-compose.yml             # Full 9-service local stack
+└── .env.example                   # Environment template
 ```
 
-## Team workflow
+---
 
-1. Sync with `main` and create a branch for one issue or focused change.
-2. Make backend changes in `backend/src/`; add or update unit tests alongside
-   the code, and end-to-end tests in `backend/test/` when appropriate.
-3. Update the requirements or design documentation when the intended behavior
-   changes.
-4. Run the relevant checks from the `backend/` directory.
-5. Open a pull request linked to the issue, complete the
-   [pull request template](.github/PULL_REQUEST_TEMPLATE.md), and request a
-   teammate review.
+## Project Documentation
 
-Keep changes focused, avoid committing `.env` files, and make sure pull request
-descriptions explain what changed and how it was verified.
-
-## Project documentation
-
-- [Requirements and use cases](docs/requirements.md) — project scope, user
-  roles, priorities, and acceptance criteria.
-- [Architecture overview](docs/design/architecture.md) — target system layers
-  and integrations.
-- [Use-case diagram](docs/design/use_case.md) — actors and system interactions.
-- [Payment state machine](docs/design/payment-state-machine.md) — intended
-  payment lifecycle.
-- [Database ERD](docs/design/paylink-erd.md) — planned data model.
-- [Class diagram](docs/design/class_diagram.md).
-- [Bill-payment sequence](docs/design/pay_bill_sequence_diagram.md) and
-  [refund sequence](docs/design/refund_sequence_diagram.md).
-- [Design documents](docs/design/) — all system diagrams and design notes.
-- [Database design](docs/database/DATABASE_DESIGN.md), [data dictionary](docs/database/DATA_DICTIONARY.md), and [decision register](docs/database/DECISION_REGISTER.md) — reconciled 25-table schema, referential actions, and open sign-offs.
-- [Team start guide](docs/backend/TEAM_START_GUIDE.md), [API standards](docs/backend/API_STANDARDS.md), [module contracts](docs/backend/MODULE_CONTRACTS.md), [backend architecture](docs/backend/BACKEND_ARCHITECTURE.md), [module catalog](docs/backend/MODULE_CATALOG.md), and [dependency map](docs/backend/MODULE_DEPENDENCY_MAP.md) — module boundaries, shared contracts, ownership matrix, and sprint start guides.
-- [API endpoint inventory](docs/testing/API_ENDPOINT_INVENTORY.md), [Postman Native Git setup](docs/testing/POSTMAN_SETUP.md), and [bug report template](docs/testing/BUG_REPORT_TEMPLATE.md) — API testing workflow on Postman Free + GitHub.
-- [Prompt log](docs/prompt-log.md) — project AI prompts and evaluations.
+- [Requirements Specification](docs/requirements.md) — Functional/non-functional requirements, user stories, business rules, and traceability.
+- [Architecture Decision Records](docs/adr/) — [ADR-001 (Architecture Style)](docs/adr/ADR-001-architecture-style.md), [ADR-002 (Outbox & Redis Streams Broker)](docs/adr/ADR-002-notification-broker-and-outbox-worker.md), [ADR-003 (Data Ownership & Double-Entry Ledger)](docs/adr/ADR-003-data-ownership-and-ledger.md).
+- [Quality Attribute Analysis](docs/QUALITY_ANALYSIS.md) — Performance, availability, and modifiability trade-offs.
+- [Deployment & Rollback Runbook](docs/DEPLOYMENT_ROLLBACK.md) — Local CD, health checks, rollback procedure, and migration safety rules.
+- [Backend Module Catalog](docs/backend/MODULE_CATALOG.md), [Module Contracts](docs/backend/MODULE_CONTRACTS.md), and [API Endpoint Inventory](docs/testing/API_ENDPOINT_INVENTORY.md).
+- [OpenAPI 3.0 Specification](docs/openapi.json) and [AI Prompt Log](docs/prompt-log.md).
