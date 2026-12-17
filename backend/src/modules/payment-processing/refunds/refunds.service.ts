@@ -8,7 +8,6 @@ import {
   ActorType,
   BillerCancellationStatus,
   DisputeStatus,
-  NotificationChannel,
   PaymentStatus,
   RefundStatus,
   UserRole,
@@ -25,10 +24,12 @@ import {
 import { toMoneyString } from '../../../common/utils/serialization.util.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
+import { UsersService } from '../../identity-administration/users/users.service.js';
 import { AuditService } from '../../supporting/audit/audit.service.js';
+import { NOTIFICATION_EVENT_TYPES } from '../../supporting/notifications/interfaces/notification-events.interface.js';
 import { NotificationsService } from '../../supporting/notifications/notifications.service.js';
 import {
-  enqueuePaymentNotification,
+  enqueueUserSmsNotification,
   recordPaymentAudit,
 } from '../common/payment-audit-notification.util.js';
 import {
@@ -109,6 +110,7 @@ export class RefundsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly paymentsService: PaymentsService,
+    private readonly usersService: UsersService,
     private readonly auditService: AuditService,
     private readonly notificationsService: NotificationsService,
     @Inject(PAYMENT_FINANCIAL_GATEWAY)
@@ -422,13 +424,16 @@ export class RefundsService {
       throw error;
     }
 
-    await enqueuePaymentNotification(this.notificationsService, {
-      recipientUserId: payment.payerUserId,
-      paymentId: payment.id,
-      channel: NotificationChannel.SMS,
-      destination: payment.payerUserId.toString(),
-      messageBody: `Refund of ${payment.billAmount} EGP for completed payment ${payment.paymentReference} has been credited to your wallet (service fee retained per policy).`,
-    });
+    await enqueueUserSmsNotification(
+      this.usersService,
+      this.notificationsService,
+      {
+        recipientUserId: payment.payerUserId,
+        paymentId: payment.id,
+        eventType: NOTIFICATION_EVENT_TYPES.REFUND_COMPLETED,
+        messageBody: `Refund of ${payment.billAmount} EGP for completed payment ${payment.paymentReference} has been credited to your wallet (service fee retained per policy).`,
+      },
+    );
 
     return mapRefundToDto(completedRefund);
   }

@@ -12,6 +12,7 @@ import {
   CallbackProcessingStatus,
   DisputeStatus,
   KycStatus,
+  NotificationChannel,
   PaymentStatus,
   RefundStatus,
   UserRole,
@@ -94,6 +95,14 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
   let failNextReleaseOnce = false;
 
   const capturedSmsMessages: string[] = [];
+  const capturedNotifications: Array<{
+    recipientUserId: bigint;
+    paymentId?: bigint | null;
+    channel: NotificationChannel;
+    destination: string;
+    messageBody: string;
+    eventType?: string;
+  }> = [];
 
   // Deterministic biller behavior controls
   let nextElectroExecute: (() => Promise<BillerPaymentResponse>) | null = null;
@@ -238,7 +247,15 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
   };
 
   const mockNotificationsService = {
-    enqueueNotification: async (payload: { messageBody: string }) => {
+    enqueueNotification: async (payload: {
+      recipientUserId: bigint;
+      paymentId?: bigint | null;
+      channel: NotificationChannel;
+      destination: string;
+      messageBody: string;
+      eventType?: string;
+    }) => {
+      capturedNotifications.push(payload);
       capturedSmsMessages.push(payload.messageBody);
     },
     processPendingRetries: async () => undefined,
@@ -894,6 +911,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
 
     // Support approves dispute -> creates bill-only RefundTransaction (350.00 EGP, retaining 2.50 fee)
     const refundsBefore = refundCalls;
+    const notificationsBeforeApprove = capturedNotifications.length;
     const approved = await request(app.getHttpServer())
       .patch(`/api/v1/disputes/${disputeId}/approve`)
       .set('Authorization', `Bearer ${supportToken}`)
@@ -914,6 +932,19 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
       approved.body.data.refundTransaction.billerCancellationStatus,
     ).toBe(BillerCancellationStatus.CONFIRMED);
     expect(refundCalls).toBe(refundsBefore + 1);
+
+    // DEF-13: Refund SMS must target customer's real phone number, never userId
+    const refundSms = capturedNotifications
+      .slice(notificationsBeforeApprove)
+      .find(
+        (n) =>
+          n.channel === NotificationChannel.SMS &&
+          n.paymentId === BigInt(completedPaymentId),
+      );
+    expect(refundSms).toBeDefined();
+    expect(refundSms?.recipientUserId).toBe(customerAId);
+    expect(refundSms?.destination).toBe(customerAPhone);
+    expect(refundSms?.destination).not.toBe(customerAId.toString());
 
     // Original payment MUST remain COMPLETED (AMB-01 / BR-PAY-05)
     const origPayment = await request(app.getHttpServer())
@@ -942,6 +973,7 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
       })
       .expect(201);
 
+    const notificationsBeforeReject = capturedNotifications.length;
     const rejected = await request(app.getHttpServer())
       .patch(`/api/v1/disputes/${opened2.body.data.id}/reject`)
       .set('Authorization', `Bearer ${supportToken}`)
@@ -953,6 +985,19 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
     expect(rejected.body.data.status).toBe(DisputeStatus.REJECTED);
     expect(rejected.body.data.refundTransaction).toBeNull();
     expect(refundCalls).toBe(refundsBefore + 1);
+
+    // DEF-13: Dispute rejection SMS must target customer's real phone number, never userId
+    const rejectSms = capturedNotifications
+      .slice(notificationsBeforeReject)
+      .find(
+        (n) =>
+          n.channel === NotificationChannel.SMS &&
+          n.paymentId === BigInt(secondCompletedPaymentId),
+      );
+    expect(rejectSms).toBeDefined();
+    expect(rejectSms?.recipientUserId).toBe(customerAId);
+    expect(rejectSms?.destination).toBe(customerAPhone);
+    expect(rejectSms?.destination).not.toBe(customerAId.toString());
 
     // Verify list & get endpoints for refunds and disputes
     const listRefunds = await request(app.getHttpServer())

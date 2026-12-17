@@ -1,9 +1,10 @@
-import { ConflictException, HttpStatus } from '@nestjs/common';
+import { ConflictException, HttpStatus, Logger } from '@nestjs/common';
 import {
   BillerCancellationStatus,
   BillerProtocol,
   BillerStatus,
   DisputeStatus,
+  NotificationChannel,
   PaymentStatus,
   RefundStatus,
   UserRole,
@@ -12,7 +13,9 @@ import { DomainErrorCode } from '../../../common/exceptions/domain.exception.js'
 import type { AuthenticatedUser } from '../../../common/types/authenticated-user.interface.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaService } from '../../../prisma/prisma.service.js';
+import type { UsersService } from '../../identity-administration/users/users.service.js';
 import type { AuditService } from '../../supporting/audit/audit.service.js';
+import { NOTIFICATION_EVENT_TYPES } from '../../supporting/notifications/interfaces/notification-events.interface.js';
 import type { NotificationsService } from '../../supporting/notifications/notifications.service.js';
 import type { PaymentBillerGateway } from '../common/payment-biller.gateway.js';
 import type { PaymentFinancialGateway } from '../common/payment-financial.gateway.js';
@@ -165,12 +168,23 @@ function createRefundHarness(
 
   const auditServiceMock = { record: vi.fn(async () => undefined) };
   const notificationsServiceMock = {
-    enqueueNotification: vi.fn(async () => undefined),
+    enqueueNotification: vi.fn(
+      async (_payload: { destination: string }, _tx?: unknown) => undefined,
+    ),
+  };
+  const usersServiceMock = {
+    findById: vi.fn(
+      async (userId: bigint): Promise<{ id: bigint; phoneNumber: string } | null> => ({
+        id: userId,
+        phoneNumber: '01012345678',
+      }),
+    ),
   };
 
   const service = new RefundsService(
     prismaMock as unknown as PrismaService,
     paymentsServiceMock as unknown as PaymentsService,
+    usersServiceMock as unknown as UsersService,
     auditServiceMock as unknown as AuditService,
     notificationsServiceMock as unknown as NotificationsService,
     financialGatewayMock,
@@ -182,6 +196,8 @@ function createRefundHarness(
     refunds,
     payment,
     prismaMock,
+    usersServiceMock,
+    notificationsServiceMock,
     financialGatewayMock,
     billerGatewayMock,
     setDisputeRow: (next: typeof disputeRow) => {
@@ -347,5 +363,155 @@ describe('RefundsService', () => {
     expect(retried.status).toBe(RefundStatus.COMPLETED);
     expect(h.refunds).toHaveLength(1);
     expect(h.prismaMock.$queryRaw).toHaveBeenCalledTimes(2);
+  });
+
+  it('DEF-13: resolves customer phone number via UsersService for refund SMS and never passes userId as destination', async () => {
+    const h = createRefundHarness();
+    h.usersServiceMock.findById.mockResolvedValueOnce({
+      id: 10n,
+      phoneNumber: '  +201012345678  ',
+    });
+
+    const result = await h.service.executeCompletedPaymentRefund(supportActor, {
+      paymentId: '100',
+      disputeTicketId: '77',
+      reason: 'Approved refund SMS destination check',
+    });
+
+    expect(result.status).toBe(RefundStatus.COMPLETED);
+    expect(h.usersServiceMock.findById).toHaveBeenCalledWith(10n, undefined);
+    expect(h.notificationsServiceMock.enqueueNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipientUserId: 10n,
+        paymentId: 100n,
+        channel: NotificationChannel.SMS,
+        destination: '+201012345678',
+        eventType: NOTIFICATION_EVENT_TYPES.REFUND_COMPLETED,
+      }),
+      undefined,
+    );
+    const callArg =
+      h.notificationsServiceMock.enqueueNotification.mock.calls[0]?.[0];
+    expect(callArg?.destination).not.toBe('10');
+  });
+
+  it('DEF-13: handles missing user or missing phone number safely without passing userId or reversing the refund', async () => {
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    try {
+      const missingUserHarness = createRefundHarness();
+      missingUserHarness.usersServiceMock.findById.mockResolvedValueOnce(null);
+
+      const res1 = await missingUserHarness.service.executeCompletedPaymentRefund(
+        supportActor,
+        {
+          paymentId: '100',
+          reason: 'Refund when user record missing',
+        },
+      );
+
+      expect(res1.status).toBe(RefundStatus.COMPLETED);
+      expect(
+        missingUserHarness.notificationsServiceMock.enqueueNotification,
+      ).not.toHaveBeenCalled();
+
+      const emptyPhoneHarness = createRefundHarness();
+      emptyPhoneHarness.usersServiceMock.findById.mockResolvedValueOnce({
+        id: 10n,
+        phoneNumber: '   ',
+      });
+
+      const res2 = await emptyPhoneHarness.service.executeCompletedPaymentRefund(
+        supportActor,
+        {
+          paymentId: '100',
+          reason: 'Refund when phone number is blank',
+        },
+      );
+
+      expect(res2.status).toBe(RefundStatus.COMPLETED);
+      expect(
+        emptyPhoneHarness.notificationsServiceMock.enqueueNotification,
+      ).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('DEF-13: handles invalid phone number safely without enqueueing, without logging the phone number, and without reversing the refund', async () => {
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    const sensitiveBadPhone = '010-SECRET-BAD!';
+    try {
+      const h = createRefundHarness();
+      h.usersServiceMock.findById.mockResolvedValueOnce({
+        id: 10n,
+        phoneNumber: sensitiveBadPhone,
+      });
+
+      const result = await h.service.executeCompletedPaymentRefund(supportActor, {
+        paymentId: '100',
+        reason: 'Refund when stored phone is invalid',
+      });
+
+      expect(result.status).toBe(RefundStatus.COMPLETED);
+      expect(
+        h.notificationsServiceMock.enqueueNotification,
+      ).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalled();
+      const allLogs = [
+        ...warnSpy.mock.calls.map((c) => String(c[0])),
+        ...errorSpy.mock.calls.map((c) => String(c[0])),
+      ].join(' ');
+      expect(allLogs).not.toContain(sensitiveBadPhone);
+    } finally {
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('DEF-13: notification enqueue failure or recipient lookup error does not reverse a completed refund (BR-NOT-01)', async () => {
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    try {
+      const enqueueFailHarness = createRefundHarness();
+      enqueueFailHarness.notificationsServiceMock.enqueueNotification.mockRejectedValueOnce(
+        new Error('Notification outbox temporarily unavailable'),
+      );
+
+      const res1 = await enqueueFailHarness.service.executeCompletedPaymentRefund(
+        supportActor,
+        {
+          paymentId: '100',
+          reason: 'Refund with failing notification enqueue',
+        },
+      );
+
+      expect(res1.status).toBe(RefundStatus.COMPLETED);
+      expect(enqueueFailHarness.refunds[0]?.status).toBe(RefundStatus.COMPLETED);
+      expect(
+        enqueueFailHarness.financialGatewayMock.postCompletedPaymentRefund,
+      ).toHaveBeenCalledTimes(1);
+
+      const lookupFailHarness = createRefundHarness();
+      lookupFailHarness.usersServiceMock.findById.mockRejectedValueOnce(
+        new Error('Transient users lookup failure'),
+      );
+
+      const res2 = await lookupFailHarness.service.executeCompletedPaymentRefund(
+        supportActor,
+        {
+          paymentId: '100',
+          reason: 'Refund with failing user phone lookup',
+        },
+      );
+
+      expect(res2.status).toBe(RefundStatus.COMPLETED);
+      expect(lookupFailHarness.refunds[0]?.status).toBe(RefundStatus.COMPLETED);
+      expect(
+        lookupFailHarness.financialGatewayMock.postCompletedPaymentRefund,
+      ).toHaveBeenCalledTimes(1);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

@@ -6,7 +6,6 @@ import {
 import {
   ActorType,
   DisputeStatus,
-  NotificationChannel,
   PaymentStatus,
   RefundStatus,
   UserRole,
@@ -22,10 +21,12 @@ import {
 } from '../../../common/types/shared-contracts.interface.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
+import { UsersService } from '../../identity-administration/users/users.service.js';
 import { AuditService } from '../../supporting/audit/audit.service.js';
+import { NOTIFICATION_EVENT_TYPES } from '../../supporting/notifications/interfaces/notification-events.interface.js';
 import { NotificationsService } from '../../supporting/notifications/notifications.service.js';
 import {
-  enqueuePaymentNotification,
+  enqueueUserSmsNotification,
   recordPaymentAudit,
 } from '../common/payment-audit-notification.util.js';
 import { PaymentsService } from '../payments/payments.service.js';
@@ -96,6 +97,7 @@ export class DisputesService {
     private readonly prisma: PrismaService,
     private readonly paymentsService: PaymentsService,
     private readonly refundsService: RefundsService,
+    private readonly usersService: UsersService,
     private readonly auditService: AuditService,
     private readonly notificationsService: NotificationsService,
   ) {}
@@ -522,13 +524,16 @@ export class DisputesService {
       return tx.disputeTicket.findUniqueOrThrow({ where: { id: ticketId } });
     });
 
-    await enqueuePaymentNotification(this.notificationsService, {
-      recipientUserId: rejected.requestedByUserId,
-      paymentId: rejected.paymentId,
-      channel: NotificationChannel.SMS,
-      destination: rejected.requestedByUserId.toString(),
-      messageBody: `Your dispute ticket #${rejected.id.toString()} was reviewed and rejected: ${notes}`,
-    });
+    await enqueueUserSmsNotification(
+      this.usersService,
+      this.notificationsService,
+      {
+        recipientUserId: rejected.requestedByUserId,
+        paymentId: rejected.paymentId,
+        eventType: NOTIFICATION_EVENT_TYPES.DISPUTE_REJECTED,
+        messageBody: `Your dispute ticket #${rejected.id.toString()} was reviewed and rejected: ${notes}`,
+      },
+    );
 
     return mapDisputeToDto(rejected, null);
   }

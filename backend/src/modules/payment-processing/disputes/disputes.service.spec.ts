@@ -1,7 +1,8 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
 import {
   BillerCancellationStatus,
   DisputeStatus,
+  NotificationChannel,
   PaymentStatus,
   RefundStatus,
   UserRole,
@@ -9,7 +10,9 @@ import {
 import { DomainErrorCode } from '../../../common/exceptions/domain.exception.js';
 import type { AuthenticatedUser } from '../../../common/types/authenticated-user.interface.js';
 import type { PrismaService } from '../../../prisma/prisma.service.js';
+import type { UsersService } from '../../identity-administration/users/users.service.js';
 import type { AuditService } from '../../supporting/audit/audit.service.js';
+import { NOTIFICATION_EVENT_TYPES } from '../../supporting/notifications/interfaces/notification-events.interface.js';
 import type { NotificationsService } from '../../supporting/notifications/notifications.service.js';
 import type {
   InternalPaymentWorkflowContext,
@@ -169,18 +172,36 @@ function createDisputeHarness(
 
   const auditServiceMock = { record: vi.fn(async () => undefined) };
   const notificationsServiceMock = {
-    enqueueNotification: vi.fn(async () => undefined),
+    enqueueNotification: vi.fn(
+      async (_payload: { destination: string }, _tx?: unknown) => undefined,
+    ),
+  };
+  const usersServiceMock = {
+    findById: vi.fn(
+      async (userId: bigint): Promise<{ id: bigint; phoneNumber: string } | null> => ({
+        id: userId,
+        phoneNumber: '01012345678',
+      }),
+    ),
   };
 
   const service = new DisputesService(
     prismaMock as unknown as PrismaService,
     paymentsServiceMock as unknown as PaymentsService,
     refundsServiceMock as unknown as RefundsService,
+    usersServiceMock as unknown as UsersService,
     auditServiceMock as unknown as AuditService,
     notificationsServiceMock as unknown as NotificationsService,
   );
 
-  return { service, tickets, refundByTicketId, refundsServiceMock };
+  return {
+    service,
+    tickets,
+    refundByTicketId,
+    refundsServiceMock,
+    usersServiceMock,
+    notificationsServiceMock,
+  };
 }
 
 describe('DisputesService', () => {
@@ -341,5 +362,151 @@ describe('DisputesService', () => {
         notes: 'Should not approve after completed refund',
       }),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('DEF-13: resolves customer phone number via UsersService for dispute-rejection SMS and never passes userId as destination', async () => {
+    const h = createDisputeHarness();
+    const opened = await h.service.openDispute(customerActor, {
+      paymentId: '100',
+      reason: 'Customer disputes electricity payment',
+    });
+
+    h.usersServiceMock.findById.mockResolvedValueOnce({
+      id: 10n,
+      phoneNumber: ' 01012345678 ',
+    });
+
+    const rejected = await h.service.rejectDispute(opened.id, supportActor, {
+      notes: 'Utility biller verified meter credit was applied',
+    });
+
+    expect(rejected.status).toBe(DisputeStatus.REJECTED);
+    expect(h.usersServiceMock.findById).toHaveBeenCalledWith(10n, undefined);
+    expect(h.notificationsServiceMock.enqueueNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipientUserId: 10n,
+        paymentId: 100n,
+        channel: NotificationChannel.SMS,
+        destination: '01012345678',
+        eventType: NOTIFICATION_EVENT_TYPES.DISPUTE_REJECTED,
+      }),
+      undefined,
+    );
+    const callArg =
+      h.notificationsServiceMock.enqueueNotification.mock.calls[0]?.[0];
+    expect(callArg?.destination).not.toBe('10');
+  });
+
+  it('DEF-13: handles missing phone number safely on dispute rejection without passing userId or failing rejection', async () => {
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    try {
+      const h1 = createDisputeHarness();
+      const opened1 = await h1.service.openDispute(customerActor, {
+        paymentId: '100',
+        reason: 'Dispute rejection with missing user record',
+      });
+      h1.usersServiceMock.findById.mockResolvedValueOnce(null);
+
+      const rejected1 = await h1.service.rejectDispute(opened1.id, supportActor, {
+        notes: 'Rejected despite missing user lookup',
+      });
+      expect(rejected1.status).toBe(DisputeStatus.REJECTED);
+      expect(
+        h1.notificationsServiceMock.enqueueNotification,
+      ).not.toHaveBeenCalled();
+
+      const h2 = createDisputeHarness();
+      const opened2 = await h2.service.openDispute(customerActor, {
+        paymentId: '100',
+        reason: 'Dispute rejection with blank phone number',
+      });
+      h2.usersServiceMock.findById.mockResolvedValueOnce({
+        id: 10n,
+        phoneNumber: '',
+      });
+
+      const rejected2 = await h2.service.rejectDispute(opened2.id, supportActor, {
+        notes: 'Rejected despite empty phone number',
+      });
+      expect(rejected2.status).toBe(DisputeStatus.REJECTED);
+      expect(
+        h2.notificationsServiceMock.enqueueNotification,
+      ).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('DEF-13: handles invalid phone number safely on dispute rejection without enqueueing or logging sensitive phone data', async () => {
+    const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    const sensitiveInvalidPhone = 'INVALID-PHONE-9999';
+    try {
+      const h = createDisputeHarness();
+      const opened = await h.service.openDispute(customerActor, {
+        paymentId: '100',
+        reason: 'Dispute rejection with invalid stored phone',
+      });
+      h.usersServiceMock.findById.mockResolvedValueOnce({
+        id: 10n,
+        phoneNumber: sensitiveInvalidPhone,
+      });
+
+      const rejected = await h.service.rejectDispute(opened.id, supportActor, {
+        notes: 'Biller confirmed settlement completed',
+      });
+
+      expect(rejected.status).toBe(DisputeStatus.REJECTED);
+      expect(
+        h.notificationsServiceMock.enqueueNotification,
+      ).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalled();
+      const allLogs = [
+        ...warnSpy.mock.calls.map((c) => String(c[0])),
+        ...errorSpy.mock.calls.map((c) => String(c[0])),
+      ].join(' ');
+      expect(allLogs).not.toContain(sensitiveInvalidPhone);
+    } finally {
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('DEF-13: notification enqueue failure or user lookup error does not reverse a rejected dispute (BR-NOT-01)', async () => {
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    try {
+      const h1 = createDisputeHarness();
+      const opened1 = await h1.service.openDispute(customerActor, {
+        paymentId: '100',
+        reason: 'Dispute rejection with notification enqueue failure',
+      });
+      h1.notificationsServiceMock.enqueueNotification.mockRejectedValueOnce(
+        new Error('Notification outbox unavailable'),
+      );
+
+      const rejected1 = await h1.service.rejectDispute(opened1.id, supportActor, {
+        notes: 'Biller confirmed valid settlement',
+      });
+      expect(rejected1.status).toBe(DisputeStatus.REJECTED);
+      expect(h1.tickets.get(opened1.id)?.status).toBe(DisputeStatus.REJECTED);
+
+      const h2 = createDisputeHarness();
+      const opened2 = await h2.service.openDispute(customerActor, {
+        paymentId: '100',
+        reason: 'Dispute rejection with users lookup error',
+      });
+      h2.usersServiceMock.findById.mockRejectedValueOnce(
+        new Error('Users service read error'),
+      );
+
+      const rejected2 = await h2.service.rejectDispute(opened2.id, supportActor, {
+        notes: 'Biller confirmed valid settlement',
+      });
+      expect(rejected2.status).toBe(DisputeStatus.REJECTED);
+      expect(h2.tickets.get(opened2.id)?.status).toBe(DisputeStatus.REJECTED);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
