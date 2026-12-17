@@ -127,8 +127,12 @@ describe('Biller Runtime & Mock-Server Integration (Unmocked AppModule + Real HT
   const previousJwtSecret = process.env.JWT_SECRET;
   const previousCallbackSecret = process.env.BILLER_CALLBACK_SECRET;
   const previousElectroCoSigningSecret = process.env.ELECTROCO_SIGNING_SECRET;
-  const callbackSecret = 'paylink_mock_billers_e2e_hmac_secret_2026';
-  const electroCoSigningSecret = 'paylink_electroco_v2_e2e_hmac_secret_2026';
+  const callbackSecret =
+    process.env.BILLER_CALLBACK_SECRET?.trim() ||
+    'paylink_mock_billers_e2e_hmac_secret_2026';
+  const electroCoSigningSecret =
+    process.env.ELECTROCO_SIGNING_SECRET?.trim() ||
+    'paylink_electroco_v2_e2e_hmac_secret_2026';
   const ids = createE2eTestIds('bmock');
   const password = 'PayLinkMock!2026';
 

@@ -46,7 +46,9 @@ describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refund
 
   const previousJwtSecret = process.env.JWT_SECRET;
   const previousCallbackSecret = process.env.BILLER_CALLBACK_SECRET;
-  const callbackHmacSecret = 'paylink_payment_e2e_callback_hmac_secret_2026';
+  const callbackHmacSecret =
+    process.env.BILLER_CALLBACK_SECRET?.trim() ||
+    'paylink_payment_e2e_callback_hmac_secret_2026';
   const ids = createE2eTestIds('pp');
   const password = 'PayLinkTest!2026';
 

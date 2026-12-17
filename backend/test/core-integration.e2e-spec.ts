@@ -43,7 +43,9 @@ describe('Core Cross-Module Integration & Concurrency (Unmocked AppModule + Post
 
   const previousJwtSecret = process.env.JWT_SECRET;
   const previousCallbackSecret = process.env.BILLER_CALLBACK_SECRET;
-  const callbackSecret = 'paylink_core_integration_hmac_secret_2026_test';
+  const callbackSecret =
+    process.env.BILLER_CALLBACK_SECRET?.trim() ||
+    'paylink_core_integration_hmac_secret_2026_test';
   const ids = createE2eTestIds('ci');
   const password = 'PayLinkInt!2026';
 
