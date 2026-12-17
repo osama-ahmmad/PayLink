@@ -10,6 +10,7 @@ export interface ValidatedEnv {
   BILLER_CALLBACK_SECRET_TOPUPNET?: string;
   ELECTROCO_BASE_URL?: string;
   ELECTROCO_API_KEY?: string;
+  ELECTROCO_SIGNING_SECRET?: string;
   AQUACO_BASE_URL?: string;
   AQUACO_API_KEY?: string;
   TOPUPNET_BASE_URL?: string;
@@ -184,6 +185,15 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
   );
   if (topupCallbackSecret !== undefined) {
     validated.BILLER_CALLBACK_SECRET_TOPUPNET = topupCallbackSecret;
+  }
+
+  const electroCoSigningSecret = validateOptionalSecret(
+    config,
+    'ELECTROCO_SIGNING_SECRET',
+    16,
+  );
+  if (electroCoSigningSecret !== undefined) {
+    validated.ELECTROCO_SIGNING_SECRET = electroCoSigningSecret;
   }
 
   const optionalUrlKeys = [
