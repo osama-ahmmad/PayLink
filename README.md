@@ -189,11 +189,13 @@ PayLink/
 │   └── topupnet/                  # Async REST + signed callback mock
 ├── scripts/
 │   ├── lib/deploy-helpers.mjs     # Shared validation, health & state helpers
+│   ├── lib/verify-client.mjs      # Bounded API readiness, transient-only retry & persistence checks
 │   ├── coverage-summary.mjs       # Coverage Markdown reporter & >=70% gate check
 │   ├── deploy-local.mjs           # Tagged local Compose deploy/upgrade + auto-rollback
 │   ├── devops-scripts.test.mjs    # Automated unit & static CI/Compose invariant tests
 │   ├── health-check.mjs           # Container & live HTTP health verifier
 │   ├── rollback-local.mjs         # Safe image-tag rollback (preserves DB data)
+│   ├── verify-client.test.mjs     # Regression tests for readiness, retries, diagnostics & persistence
 │   └── verify-upgrade-rollback.mjs # 8-scenario isolated deploy/upgrade/rollback verifier
 ├── docs/
 │   ├── adr/                       # ADR-001, ADR-002, ADR-003

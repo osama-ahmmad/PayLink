@@ -86,7 +86,10 @@ async function checkHttpEndpoint(label, url, validator) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4_000);
   try {
-    const res = await fetch(url, { signal: controller.signal });
+    const res = await fetch(url, {
+      headers: { Connection: 'close' },
+      signal: controller.signal,
+    });
     const bodyText = await res.text();
     const ok = validator(res.status, bodyText);
     return {
@@ -98,11 +101,12 @@ async function checkHttpEndpoint(label, url, validator) {
         : `HTTP ${res.status} (${bodyText.slice(0, 120)})`,
     };
   } catch (err) {
+    const causeCode = err?.cause?.code ? ` (cause.code=${err.cause.code})` : '';
     return {
       label,
       url,
       ok: false,
-      detail: err instanceof Error ? err.message : String(err),
+      detail: `${err instanceof Error ? err.message : String(err)}${causeCode}`,
     };
   } finally {
     clearTimeout(timer);

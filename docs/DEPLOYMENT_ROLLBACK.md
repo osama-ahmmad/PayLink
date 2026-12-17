@@ -11,7 +11,7 @@ GitHub-hosted runners (`ubuntu-latest`) cannot reach a private developer laptop 
 
 1. **Continuous Integration (`.github/workflows/ci.yml` — Every Push & PR to `main`):**
    - Runs `npm ci`, `db:validate`, `db:generate`, `lint`, `typecheck`, `build`, `test:cov` (enforcing `>= 70%` lines on `src/**/*.ts` with zero artificial exclusions), publishes coverage summary to `$GITHUB_STEP_SUMMARY` and uploads the `backend/coverage` artifact.
-   - Runs DevOps script unit & static invariant tests (`node --test scripts/devops-scripts.test.mjs`) and dry-run check (`node scripts/verify-upgrade-rollback.mjs --dry-run`).
+   - Runs DevOps script unit & static invariant tests (`node --test scripts/devops-scripts.test.mjs scripts/verify-client.test.mjs`) and dry-run check (`node scripts/verify-upgrade-rollback.mjs --dry-run`).
    - Runs `db:migrate:deploy` and `npm run test:e2e` against live **PostgreSQL 17** and **Redis 7** service containers (`REQUIRE_LIVE_REDIS=true`).
    - Validates `docker compose config --quiet` and builds all 5 Docker targets (`paylink-backend:ci`, `paylink-migrator:ci`, `paylink-mock-electroco:ci`, `paylink-mock-aquaco:ci`, `paylink-mock-topupnet:ci`).
 2. **Continuous Deployment & Compose Verification (`.github/workflows/deploy-local.yml` — Push to `main` & Manual Dispatch):**
@@ -183,4 +183,5 @@ PayLink is a financial ledger and wallet system (`ADR-003`). **Database state is
 | `GET /health/db` returns `503` | PostgreSQL container unhealthy or wrong `DATABASE_URL` credentials | Check `docker compose ps db` and `docker compose logs --tail=50 db app`. |
 | Worker container reports `unhealthy` | Worker process exited or cannot reach `db:5432` / `redis:6379` on `paylink-network` | Inspect `docker compose logs --tail=50 notification-worker reconciliation-worker redis`. |
 | `rollback-local.mjs` exits `2` (`Local Docker image ... was not found`) | Target tag was pruned or never built locally | Run `docker images paylink-backend` to check available tags, or rebuild the desired Git commit tag cleanly. |
+| Post-upgrade/rollback API verification throws `fetch failed` (`UND_ERR_SOCKET` / `ECONNRESET` / `ECONNREFUSED`) | Stale HTTP Keep-Alive socket reused after container recreation or brief port-rebind readiness window | `scripts/lib/verify-client.mjs` sets `Connection: close`, runs a bounded `GET /health/db` readiness probe (`waitForApiReady`) after every transition, and retries only transient network errors (never HTTP 4xx/5xx or persistence mismatches) while logging phase, method, sanitized URL, and `cause.code`. |
 | Local Docker Desktop BuildKit/daemon crash | Host Docker daemon / WSL2 engine issue | Back up Docker data before any recovery, restart Docker Desktop, or run the [Teammate Docker Verification Guide](testing/TEAMMATE_DOCKER_VERIFICATION_GUIDE.md) on a working Docker host. |

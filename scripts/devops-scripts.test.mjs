@@ -197,10 +197,12 @@ describe('static infrastructure & CI/CD safety invariants', () => {
     assert.ok(ci.includes('paylink-mock-electroco:ci'));
     assert.ok(ci.includes('paylink-mock-aquaco:ci'));
     assert.ok(ci.includes('paylink-mock-topupnet:ci'));
+    assert.ok(ci.includes('verify-client.test.mjs'));
 
     assert.ok(vitestCfg.includes('lines: 70'));
 
     assert.ok(deploy.includes('verify-compose-deployment'));
+    assert.ok(deploy.includes('verify-client.test.mjs'));
     assert.ok(deploy.includes('deploy-self-hosted'));
     assert.ok(deploy.includes('ENABLE_SELF_HOSTED_DEPLOY'));
     assert.equal(deploy.includes('down -v'), false, 'Workflow must not use destructive docker compose down -v');

@@ -8,10 +8,10 @@
  *   1. Clean deployment (`v1-smoke`) in an isolated Compose project.
  *   2. Application & worker startup (`app`, `notification-worker`, `reconciliation-worker`, 3 mock billers).
  *   3. Database migration execution (`migrate` exited 0 via `prisma migrate deploy`).
- *   4. Service & HTTP health checks (`scripts/health-check.mjs`).
- *   5. Database persistence seed (register customer + verify login/wallet via live API).
- *   6. Upgrade from `v1-smoke` to `v2-smoke` (`scripts/deploy-local.mjs --tag v2-smoke`) + data check.
- *   7. Rollback from `v2-smoke` to `v1-smoke` (`scripts/rollback-local.mjs`) + container image & DB persistence check.
+ *   4. Service & HTTP health checks (`scripts/health-check.mjs` + bounded API readiness probe).
+ *   5. Database persistence seed (register customer + capture baseline customer identity & wallet).
+ *   6. Upgrade from `v1-smoke` to `v2-smoke` (`scripts/deploy-local.mjs --tag v2-smoke`) + readiness & data persistence check.
+ *   7. Rollback from `v2-smoke` to `v1-smoke` (`scripts/rollback-local.mjs`) + readiness, image tag & data persistence check.
  *   8. Service recovery after a failed deployment (`deploy-local.mjs --tag v2-smoke --no-build --auto-rollback --simulate-health-failure`).
  *
  * Safety:
@@ -32,6 +32,12 @@ import {
   validateImageTag,
   validateTimeoutSeconds,
 } from './lib/deploy-helpers.mjs';
+import {
+  apiRequestWithRetry,
+  sanitizeUrlForDiagnostics,
+  verifyPersistedCustomer,
+  waitForApiReady,
+} from './lib/verify-client.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -47,6 +53,7 @@ Options:
   --v1-tag <tag>            Initial release tag (default: v1-smoke)
   --v2-tag <tag>            Upgrade release tag (default: v2-smoke)
   --timeout-seconds <n>     Health-check timeout per step (10-600, default: 120)
+  --env-file <path>         Override environment file path (dry-run defaults to .env.example)
   --keep-running            Do not stop the isolated verification containers on exit
   --dry-run                 Validate inputs and print planned steps without calling Docker
   --help, -h                Show this help message
@@ -118,41 +125,18 @@ function assertBackendImageTag(expectedTag, env) {
   );
 }
 
-async function apiRequest(baseUrl, route, options = {}) {
-  const res = await fetch(`${baseUrl}${route}`, options);
-  const text = await res.text();
-  let json = null;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    json = null;
-  }
-  return { status: res.status, text, json };
-}
-
-async function verifyCustomerLoginAndWallet(baseUrl, phoneNumber, password, label) {
-  const login = await apiRequest(baseUrl, '/api/v1/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ phoneNumber, password }),
+function dumpComposeDiagnostics(env) {
+  console.error('\n[verify] Capturing Docker Compose diagnostics before teardown:');
+  spawnSync('docker', ['compose', 'ps', '-a'], {
+    cwd: repoRoot,
+    env,
+    stdio: 'inherit',
   });
-  if (login.status !== 200 || !login.json?.data?.accessToken) {
-    throw new Error(
-      `[${label}] Login failed (HTTP ${login.status}): ${login.text}`,
-    );
-  }
-
-  const wallet = await apiRequest(baseUrl, '/api/v1/wallets/me', {
-    headers: { Authorization: `Bearer ${login.json.data.accessToken}` },
+  spawnSync('docker', ['compose', 'logs', '--tail=40', 'app'], {
+    cwd: repoRoot,
+    env,
+    stdio: 'inherit',
   });
-  if (wallet.status !== 200 || wallet.json?.success !== true) {
-    throw new Error(
-      `[${label}] Wallet lookup failed (HTTP ${wallet.status}): ${wallet.text}`,
-    );
-  }
-  console.log(
-    `[verify] ${label}: login & wallet persistence verified (walletId=${wallet.json.data.id}).`,
-  );
 }
 
 async function main() {
@@ -224,6 +208,7 @@ async function main() {
   const uniqueSuffix = String(Date.now()).slice(-7);
   const testPhone = `0109${uniqueSuffix}`;
   const testEmail = `verify.${uniqueSuffix}@paylink.test`;
+  const testFullName = 'Upgrade Rollback Verifier';
   const testPassword = 'VerifyPassword!2026';
 
   const plan = [
@@ -231,10 +216,10 @@ async function main() {
     `2. Verify startup of app, workers, db, redis, and 3 mock billers`,
     `3. Verify one-shot migrate exited 0 (prisma migrate deploy)`,
     `4. Verify HTTP /health/db, /, /api/docs-json, and mock biller /health`,
-    `5. Register customer (${testPhone}) & verify login + wallet in PostgreSQL`,
-    `6. Upgrade stack to ${v2Tag} & confirm image tag + persisted customer data`,
-    `7. Roll back stack from ${v2Tag} to ${v1Tag} & confirm image tag + persisted customer data`,
-    `8. Simulate failed deployment of ${v2Tag} with --auto-rollback & confirm recovery to ${v1Tag}`,
+    `5. Register customer (${testPhone}) & record persisted customer/wallet baseline`,
+    `6. Upgrade stack to ${v2Tag}, wait for API readiness & verify unchanged customer/wallet`,
+    `7. Roll back stack from ${v2Tag} to ${v1Tag}, wait for API readiness & verify unchanged customer/wallet`,
+    `8. Simulate failed deployment of ${v2Tag} with --auto-rollback, wait for API readiness & verify recovery to ${v1Tag}`,
   ];
 
   if (dryRun) {
@@ -266,23 +251,44 @@ async function main() {
       verifyEnv,
     );
     assertBackendImageTag(v1Tag, verifyEnv);
+    await waitForApiReady(baseUrl, { phase: 'Baseline v1 Readiness' });
 
     console.log('\n=== Scenario 5: Seed Persistent Customer Record via Live API ===');
-    const reg = await apiRequest(baseUrl, '/api/v1/users/register', {
+    const regUrl = sanitizeUrlForDiagnostics(`${baseUrl}/api/v1/users/register`);
+    const reg = await apiRequestWithRetry(baseUrl, '/api/v1/users/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         phoneNumber: testPhone,
         email: testEmail,
-        fullName: 'Upgrade Rollback Verifier',
+        fullName: testFullName,
         password: testPassword,
       }),
+      phase: 'Customer Seed',
     });
-    if (reg.status !== 201) {
-      throw new Error(`Customer registration failed (HTTP ${reg.status}): ${reg.text}`);
+    if (reg.status !== 201 || !reg.json?.data?.id) {
+      throw new Error(
+        `[Customer Seed] POST ${regUrl} failed (HTTP ${reg.status}): ${reg.text.slice(0, 200)}`,
+      );
     }
-    console.log(`[verify] Registered customer id=${reg.json.data.id} (${testPhone}).`);
-    await verifyCustomerLoginAndWallet(baseUrl, testPhone, testPassword, 'Baseline v1');
+    const registeredCustomerId = String(reg.json.data.id);
+    console.log(`[verify] Registered customer id=${registeredCustomerId} (${testPhone}).`);
+
+    const baselineCustomer = await verifyPersistedCustomer(baseUrl, {
+      phoneNumber: testPhone,
+      password: testPassword,
+      phase: 'Baseline v1',
+    });
+    if (
+      baselineCustomer.customerId !== registeredCustomerId ||
+      baselineCustomer.phoneNumber !== testPhone ||
+      baselineCustomer.email !== testEmail ||
+      baselineCustomer.fullName !== testFullName
+    ) {
+      throw new Error(
+        `[Baseline v1] Registered customer mismatch: expected id=${registeredCustomerId}, phone=${testPhone}, got id=${baselineCustomer.customerId}, phone=${baselineCustomer.phoneNumber}`,
+      );
+    }
 
     console.log(`\n=== Scenario 6: Upgrade (${v1Tag} -> ${v2Tag}) ===`);
     runNodeScript(
@@ -291,7 +297,13 @@ async function main() {
       verifyEnv,
     );
     assertBackendImageTag(v2Tag, verifyEnv);
-    await verifyCustomerLoginAndWallet(baseUrl, testPhone, testPassword, 'Post-Upgrade v2');
+    await waitForApiReady(baseUrl, { phase: 'Post-Upgrade v2 Readiness' });
+    await verifyPersistedCustomer(baseUrl, {
+      phoneNumber: testPhone,
+      password: testPassword,
+      phase: 'Post-Upgrade v2',
+      expected: baselineCustomer,
+    });
 
     console.log(`\n=== Scenario 7: Rollback (${v2Tag} -> ${v1Tag}) & Persistence Check ===`);
     runNodeScript(
@@ -300,10 +312,15 @@ async function main() {
       verifyEnv,
     );
     assertBackendImageTag(v1Tag, verifyEnv);
-    await verifyCustomerLoginAndWallet(baseUrl, testPhone, testPassword, 'Post-Rollback v1');
+    await waitForApiReady(baseUrl, { phase: 'Post-Rollback v1 Readiness' });
+    await verifyPersistedCustomer(baseUrl, {
+      phoneNumber: testPhone,
+      password: testPassword,
+      phase: 'Post-Rollback v1',
+      expected: baselineCustomer,
+    });
 
     console.log('\n=== Scenario 8: Failed Deployment Detection & Automatic Recovery ===');
-    // Set state back to v1Tag cleanly (already currentTag=v1Tag) then simulate a failing v2Tag deploy
     runNodeScript(
       'deploy-local.mjs',
       [
@@ -321,9 +338,18 @@ async function main() {
       true, // deploy-local must exit non-zero on failure even after auto-rollback succeeds
     );
     assertBackendImageTag(v1Tag, verifyEnv);
-    await verifyCustomerLoginAndWallet(baseUrl, testPhone, testPassword, 'Post-AutoRecovery v1');
+    await waitForApiReady(baseUrl, { phase: 'Post-AutoRecovery v1 Readiness' });
+    await verifyPersistedCustomer(baseUrl, {
+      phoneNumber: testPhone,
+      password: testPassword,
+      phase: 'Post-AutoRecovery v1',
+      expected: baselineCustomer,
+    });
 
     console.log('\n[verify] ALL 8 DEPLOYMENT, UPGRADE, ROLLBACK & RECOVERY SCENARIOS PASSED.');
+  } catch (err) {
+    dumpComposeDiagnostics(verifyEnv);
+    throw err;
   } finally {
     const stateFullPath = path.join(repoRoot, stateFile);
     if (existsSync(stateFullPath)) {

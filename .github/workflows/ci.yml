@@ -97,7 +97,7 @@ jobs:
       - name: Verify DevOps deployment/rollback script unit & static invariant tests
         working-directory: .
         run: |
-          node --test scripts/devops-scripts.test.mjs
+          node --test scripts/devops-scripts.test.mjs scripts/verify-client.test.mjs
           node scripts/verify-upgrade-rollback.mjs --dry-run
 
       - name: Deploy Prisma migrations to test database
