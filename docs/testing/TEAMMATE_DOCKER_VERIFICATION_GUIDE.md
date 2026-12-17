@@ -42,8 +42,8 @@ git pull origin feat/phase2-ci-cd-deployment
 # 1a. Validate Docker Compose YAML & interpolation
 POSTGRES_PASSWORD=ci_validate_only docker compose config --quiet
 
-# 1b. Run DevOps script unit tests, static CI/Compose invariants & dry-run
-node --test scripts/devops-scripts.test.mjs
+# 1b. Run DevOps script unit tests, readiness/retry regression tests & dry-run
+node --test scripts/devops-scripts.test.mjs scripts/verify-client.test.mjs
 node scripts/verify-upgrade-rollback.mjs --dry-run
 
 # 1c. Run Backend Prisma validation, lint, typecheck, build, and >= 70% coverage gate
@@ -60,7 +60,7 @@ node scripts/coverage-summary.mjs
 
 **Expected Result:**
 - Exit code `0` for every command.
-- `scripts/devops-scripts.test.mjs`: `11/11` passing.
+- `scripts/devops-scripts.test.mjs` & `scripts/verify-client.test.mjs`: `19/19` passing (11 DevOps helper/static tests + 8 readiness/retry/diagnostics/persistence regression tests).
 - `npm run test:cov`: `70/70` unit files (`371/371` tests) passing, line coverage `>= 70%` on both `src/**/*.ts` and `src/modules/**/*.ts`.
 
 ---
@@ -224,7 +224,7 @@ Fill in this table with **actual observed results** when executing on a working 
 | # | Verification Step | Status (`PASS` / `FAIL`) | Notes / Observed Output / Log Reference |
 |---|---|---|---|
 | 1 | `docker compose config --quiet` | `PENDING` | |
-| 2 | `node --test scripts/devops-scripts.test.mjs` & `--dry-run` | `PENDING` | |
+| 2 | `node --test scripts/devops-scripts.test.mjs scripts/verify-client.test.mjs` & `--dry-run` | `PENDING` | |
 | 3 | Backend `db:validate`, `lint`, `typecheck`, `build`, `test:cov` (`>= 70%`) | `PENDING` | |
 | 4 | Two-command quickstart (`cp .env.example .env` + `docker compose up --build -d`) | `PENDING` | |
 | 5 | `node scripts/health-check.mjs` (all 9 services + `/health/db` + `/api/docs-json` + mocks) | `PENDING` | |
