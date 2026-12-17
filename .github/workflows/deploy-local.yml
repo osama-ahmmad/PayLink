@@ -42,7 +42,7 @@ jobs:
         run: cp .env.example .env
 
       - name: Run DevOps script unit & static invariant tests
-        run: node --test scripts/devops-scripts.test.mjs
+        run: node --test scripts/devops-scripts.test.mjs scripts/verify-client.test.mjs
 
       - name: Execute 8-scenario Compose deploy, upgrade, rollback & recovery suite
         run: node scripts/verify-upgrade-rollback.mjs --project paylink-ci-verify --v1-tag ci-v1-${{ github.sha }} --v2-tag ci-v2-${{ github.sha }} --timeout-seconds 120
