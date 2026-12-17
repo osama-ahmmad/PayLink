@@ -109,6 +109,7 @@ flowchart TD
     PAY --> NOTIF
     REFUNDS --> PRISMA
     REFUNDS --> PAY
+    REFUNDS --> USERS
     REFUNDS --> LEDGER
     REFUNDS --> BILLERS
     REFUNDS --> AUDIT
@@ -116,6 +117,7 @@ flowchart TD
     DISPUTES --> PRISMA
     DISPUTES --> PAY
     DISPUTES --> REFUNDS
+    DISPUTES --> USERS
     DISPUTES --> AUDIT
     DISPUTES --> NOTIF
 ```
