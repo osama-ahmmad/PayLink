@@ -2,9 +2,9 @@ import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { vi } from 'vitest';
-import { AppModule } from '../../../src/app.module.js';
-import { configureApp } from '../../../src/app.setup.js';
-import { PrismaService } from '../../../src/prisma/prisma.service.js';
+import { AppModule } from '../src/app.module.js';
+import { configureApp } from '../src/app.setup.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
 
 describe('AppController & Database Connectivity (e2e)', () => {
   let app: INestApplication;

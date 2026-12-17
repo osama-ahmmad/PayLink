@@ -1,8 +1,8 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { AppModule } from '../../../src/app.module.js';
-import { configureApp } from '../../../src/app.setup.js';
+import { AppModule } from '../src/app.module.js';
+import { configureApp } from '../src/app.setup.js';
 import {
   AccountStatus,
   BillerCancellationStatus,
@@ -17,28 +17,28 @@ import {
   RefundStatus,
   UserRole,
   VerificationTier,
-} from '../../../src/common/enums/domain.enums.js';
-import { DomainErrorCode } from '../../../src/common/exceptions/domain.exception.js';
-import { Prisma } from '../../../src/generated/prisma/client.js';
-import { BillerAdapterFactory } from '../../../src/modules/biller-management/billers/adapters/biller-adapter.factory.js';
+} from '../src/common/enums/domain.enums.js';
+import { DomainErrorCode } from '../src/common/exceptions/domain.exception.js';
+import { Prisma } from '../src/generated/prisma/client.js';
+import { BillerAdapterFactory } from '../src/modules/biller-management/billers/adapters/biller-adapter.factory.js';
 import type {
   BillerAdapter,
   BillerPaymentExecutionRequest,
   BillerPaymentResponse,
-} from '../../../src/modules/biller-management/billers/interfaces/biller-adapter.interface.js';
-import { hashPassword } from '../../../src/modules/identity-administration/users/utils/password-hasher.util.js';
+} from '../src/modules/biller-management/billers/interfaces/biller-adapter.interface.js';
+import { hashPassword } from '../src/modules/identity-administration/users/utils/password-hasher.util.js';
 import {
   BILLER_CALLBACK_SIGNATURE_HEADER,
   computeBillerCallbackSignature,
-} from '../../../src/modules/payment-processing/common/payment-callback-signature.verifier.js';
+} from '../src/modules/payment-processing/common/payment-callback-signature.verifier.js';
 import {
   PAYMENT_FINANCIAL_GATEWAY,
   type PaymentFinancialGateway,
-} from '../../../src/modules/payment-processing/common/payment-financial.gateway.js';
-import { PAYMENT_BILLER_TIMEOUT_MS } from '../../../src/modules/payment-processing/payments/policies/payment-retry.policy.js';
-import { NotificationsService } from '../../../src/modules/supporting/notifications/notifications.service.js';
-import { PrismaService } from '../../../src/prisma/prisma.service.js';
-import { createE2eTestIds } from '../../helpers/e2e-test-ids.js';
+} from '../src/modules/payment-processing/common/payment-financial.gateway.js';
+import { PAYMENT_BILLER_TIMEOUT_MS } from '../src/modules/payment-processing/payments/policies/payment-retry.policy.js';
+import { NotificationsService } from '../src/modules/supporting/notifications/notifications.service.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+import { createE2eTestIds } from './helpers/e2e-test-ids.js';
 
 describe('Payment Processing — Payments, Callbacks, Retries, Disputes & Refunds (e2e)', () => {
   let app: INestApplication;

@@ -1,8 +1,8 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { AppModule } from '../../../src/app.module.js';
-import { configureApp } from '../../../src/app.setup.js';
+import { AppModule } from '../src/app.module.js';
+import { configureApp } from '../src/app.setup.js';
 import {
   AccountStatus,
   BillerProtocol,
@@ -12,16 +12,16 @@ import {
   PaymentStatus,
   UserRole,
   VerificationTier,
-} from '../../../src/common/enums/domain.enums.js';
-import { Prisma } from '../../../src/generated/prisma/client.js';
-import { hashPassword } from '../../../src/modules/identity-administration/users/utils/password-hasher.util.js';
+} from '../src/common/enums/domain.enums.js';
+import { Prisma } from '../src/generated/prisma/client.js';
+import { hashPassword } from '../src/modules/identity-administration/users/utils/password-hasher.util.js';
 import {
   PAYMENT_FINANCIAL_GATEWAY,
   type PaymentFinancialGateway,
-} from '../../../src/modules/payment-processing/common/payment-financial.gateway.js';
-import { FeesService } from '../../../src/modules/wallet-financial/fees/fees.service.js';
-import { LedgerService } from '../../../src/modules/wallet-financial/ledger/ledger.service.js';
-import { PrismaService } from '../../../src/prisma/prisma.service.js';
+} from '../src/modules/payment-processing/common/payment-financial.gateway.js';
+import { FeesService } from '../src/modules/wallet-financial/fees/fees.service.js';
+import { LedgerService } from '../src/modules/wallet-financial/ledger/ledger.service.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
 
 describe('PromotionsModule & FeesService Integration (e2e)', () => {
   let app: INestApplication;

@@ -1,30 +1,30 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { AppModule } from '../../../src/app.module.js';
-import { configureApp } from '../../../src/app.setup.js';
-import { RedisStreamsClient } from '../../../src/common/broker/redis-streams.client.js';
+import { AppModule } from '../src/app.module.js';
+import { configureApp } from '../src/app.setup.js';
+import { RedisStreamsClient } from '../src/common/broker/redis-streams.client.js';
 import {
   BillerProtocol,
   FeeType,
   OutboxEventStatus,
   ReconciliationReportStatus,
   SettlementFileStatus,
-} from '../../../src/common/enums/domain.enums.js';
-import { InMemoryReconciliationBroker } from '../../../src/modules/wallet-financial/reconciliation/broker/in-memory-reconciliation.broker.js';
-import { RedisStreamsReconciliationBroker } from '../../../src/modules/wallet-financial/reconciliation/broker/redis-streams-reconciliation.broker.js';
-import { BrokerReconciliationEventPublisher } from '../../../src/modules/wallet-financial/reconciliation/events/broker-reconciliation-event.publisher.js';
-import { ReconciliationEventConsumer } from '../../../src/modules/wallet-financial/reconciliation/events/reconciliation-event.consumer.js';
-import { ReconciliationOutboxRelayService } from '../../../src/modules/wallet-financial/reconciliation/events/reconciliation-outbox-relay.service.js';
+} from '../src/common/enums/domain.enums.js';
+import { InMemoryReconciliationBroker } from '../src/modules/wallet-financial/reconciliation/broker/in-memory-reconciliation.broker.js';
+import { RedisStreamsReconciliationBroker } from '../src/modules/wallet-financial/reconciliation/broker/redis-streams-reconciliation.broker.js';
+import { BrokerReconciliationEventPublisher } from '../src/modules/wallet-financial/reconciliation/events/broker-reconciliation-event.publisher.js';
+import { ReconciliationEventConsumer } from '../src/modules/wallet-financial/reconciliation/events/reconciliation-event.consumer.js';
+import { ReconciliationOutboxRelayService } from '../src/modules/wallet-financial/reconciliation/events/reconciliation-outbox-relay.service.js';
 import {
   RECONCILIATION_EVENT_BROKER,
   RECONCILIATION_EVENT_PUBLISHER,
   RECONCILIATION_EVENT_TYPES,
   type ReconciliationEventBroker,
   type SettlementFileReceivedEvent,
-} from '../../../src/modules/wallet-financial/reconciliation/interfaces/reconciliation-events.interface.js';
-import { ReconciliationService } from '../../../src/modules/wallet-financial/reconciliation/reconciliation.service.js';
-import { PrismaService } from '../../../src/prisma/prisma.service.js';
-import { createE2eTestIds } from '../../helpers/e2e-test-ids.js';
+} from '../src/modules/wallet-financial/reconciliation/interfaces/reconciliation-events.interface.js';
+import { ReconciliationService } from '../src/modules/wallet-financial/reconciliation/reconciliation.service.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+import { createE2eTestIds } from './helpers/e2e-test-ids.js';
 
 function utcTodayDateString(): string {
   return new Date().toISOString().slice(0, 10);

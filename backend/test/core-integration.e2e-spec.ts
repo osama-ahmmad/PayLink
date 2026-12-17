@@ -1,8 +1,8 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { AppModule } from '../../../src/app.module.js';
-import { configureApp } from '../../../src/app.setup.js';
+import { AppModule } from '../src/app.module.js';
+import { configureApp } from '../src/app.setup.js';
 import {
   AccountStatus,
   BillerProtocol,
@@ -16,16 +16,16 @@ import {
   RefundStatus,
   UserRole,
   VerificationTier,
-} from '../../../src/common/enums/domain.enums.js';
-import { DomainErrorCode } from '../../../src/common/exceptions/domain.exception.js';
-import { Prisma } from '../../../src/generated/prisma/client.js';
-import { hashPassword } from '../../../src/modules/identity-administration/users/utils/password-hasher.util.js';
+} from '../src/common/enums/domain.enums.js';
+import { DomainErrorCode } from '../src/common/exceptions/domain.exception.js';
+import { Prisma } from '../src/generated/prisma/client.js';
+import { hashPassword } from '../src/modules/identity-administration/users/utils/password-hasher.util.js';
 import {
   BILLER_CALLBACK_SIGNATURE_HEADER,
   computeBillerCallbackSignature,
-} from '../../../src/modules/payment-processing/common/payment-callback-signature.verifier.js';
-import { PrismaService } from '../../../src/prisma/prisma.service.js';
-import { createE2eTestIds } from '../../helpers/e2e-test-ids.js';
+} from '../src/modules/payment-processing/common/payment-callback-signature.verifier.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+import { createE2eTestIds } from './helpers/e2e-test-ids.js';
 
 /**
  * Unmocked Cross-Module Core Integration & Concurrency E2E Suite (DEF-01..DEF-08).
