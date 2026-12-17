@@ -6,7 +6,9 @@
     "smoke": {
       "vus": 3,
       "duration": "20s",
+      "p50Ms": 100,
       "p95Ms": 500,
+      "p99Ms": 750,
       "maxErrorRate": 0
     },
     "readBaseline": {
@@ -14,6 +16,39 @@
       "duration": "30s",
       "p95Ms": 150,
       "p99Ms": 300,
+      "maxErrorRate": 0.01
+    },
+    "load": {
+      "targetVus": 20,
+      "rampUp": "10s",
+      "steadyDuration": "20s",
+      "rampDown": "5s",
+      "p50Ms": 100,
+      "p95Ms": 200,
+      "p99Ms": 400,
+      "maxErrorRate": 0.01
+    },
+    "stress": {
+      "stage1Vus": 20,
+      "stage2Vus": 50,
+      "stage3Vus": 80,
+      "p95Ms": 500,
+      "p99Ms": 1000,
+      "maxErrorRate": 0.05
+    },
+    "spike": {
+      "baselineVus": 5,
+      "peakVus": 40,
+      "p95Ms": 500,
+      "p99Ms": 1000,
+      "maxErrorRate": 0.05
+    },
+    "soak": {
+      "vus": 15,
+      "duration": "5m",
+      "p50Ms": 120,
+      "p95Ms": 250,
+      "p99Ms": 500,
       "maxErrorRate": 0.01
     },
     "nfrPerf01Payments": {

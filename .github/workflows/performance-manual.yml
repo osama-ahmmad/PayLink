@@ -1,0 +1,100 @@
+name: PayLink Performance Testing (Manual Isolated Run)
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "k6 Performance Profile (runs strictly against isolated Docker Compose test stack)"
+        required: true
+        default: "smoke"
+        type: choice
+        options:
+          - smoke
+          - load
+          - stress
+          - spike
+          - soak
+      vus:
+        description: "Optional VU override (leave blank for profile default)"
+        required: false
+        default: ""
+        type: string
+      duration:
+        description: "Optional duration override, e.g. 30s or 2m (leave blank for profile default)"
+        required: false
+        default: ""
+        type: string
+      seed_users:
+        description: "Number of isolated funded performance users to seed"
+        required: false
+        default: "20"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paylink-perf-manual
+  cancel-in-progress: false
+
+jobs:
+  k6-performance:
+    name: k6 ${{ inputs.profile }} (Isolated Test Stack)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.1"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Boot Isolated QA Docker Compose Stack
+        run: docker compose -p paylink-qa-test -f docker-compose.test.yml up -d --build --wait
+
+      - name: Seed Isolated Performance User Pool
+        working-directory: backend
+        env:
+          PERF_BASE_URL: http://127.0.0.1:3100
+          PERF_USER_COUNT: ${{ inputs.seed_users }}
+        run: npm run perf:seed
+
+      - name: Execute Controlled k6 Profile (${{ inputs.profile }})
+        working-directory: backend
+        env:
+          BASE_URL: http://127.0.0.1:3100
+          VUS: ${{ inputs.vus }}
+          DURATION: ${{ inputs.duration }}
+          ALLOW_STRESS_TEST: ${{ inputs.profile == 'stress' && 'true' || 'false' }}
+          ALLOW_SOAK_TEST: ${{ inputs.profile == 'soak' && 'true' || 'false' }}
+        run: npm run perf:${{ inputs.profile }}
+
+      - name: Collect Sanitized Docker Logs on Failure
+        if: failure()
+        working-directory: backend
+        run: npm run qa:docker:logs
+
+      - name: Generate Unified QA & k6 Summary Report
+        if: always()
+        working-directory: backend
+        run: npm run qa:report
+
+      - name: Upload k6 Performance Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paylink-perf-${{ inputs.profile }}-${{ github.run_id }}
+          path: backend/reports/qa
+          retention-days: 30
+
+      - name: Tear Down Isolated QA Docker Compose Stack
+        if: always()
+        run: docker compose -p paylink-qa-test -f docker-compose.test.yml down -v --remove-orphans

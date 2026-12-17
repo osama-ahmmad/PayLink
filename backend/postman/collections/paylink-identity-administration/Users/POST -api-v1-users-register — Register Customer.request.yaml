@@ -10,16 +10,15 @@ method: POST
 auth:
   type: noauth
 headers:
-  - key: Content-Type
-    value: application/json
+  Content-Type: application/json
 body:
   type: json
   content: |-
     {
       "phoneNumber": "{{customerPhoneNumber}}",
-      "fullName": "PayLink Customer",
+      "fullName": "Osama Ahmed",
       "password": "{{customerPassword}}",
-      "email": "customer.local@paylink.test"
+       "email": "{{customerEmail}}"
     }
 scripts:
   - type: afterResponse

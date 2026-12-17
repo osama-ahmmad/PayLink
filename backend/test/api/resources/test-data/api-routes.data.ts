@@ -37,9 +37,11 @@ export const API_ROUTES = {
   users: {
     register: `${API_PREFIX}/users/register`,
     me: `${API_PREFIX}/users/me`,
+    updateMe: `${API_PREFIX}/users/me`,
     list: `${API_PREFIX}/users`,
     create: `${API_PREFIX}/users`,
     byId: (id: string | bigint) => `${API_PREFIX}/users/${id.toString()}`,
+    deactivate: (id: string | bigint) => `${API_PREFIX}/users/${id.toString()}`,
     role: (id: string | bigint) => `${API_PREFIX}/users/${id.toString()}/role`,
     block: (id: string | bigint) => `${API_PREFIX}/users/${id.toString()}/block`,
   },
@@ -116,6 +118,12 @@ export const API_ROUTES = {
     byReference: (ref: string) => `${API_PREFIX}/payments/reference/${ref}`,
     history: (id: string | bigint) =>
       `${API_PREFIX}/payments/${id.toString()}/history`,
+    approveOtp: (id: string | bigint) =>
+      `${API_PREFIX}/payments/${id.toString()}/approve-otp`,
+    refundCheck: (id: string | bigint) =>
+      `${API_PREFIX}/payments/${id.toString()}/refund-check`,
+    releaseHold: (id: string | bigint) =>
+      `${API_PREFIX}/payments/${id.toString()}/release-hold`,
     callback: (billerCode: string) =>
       `${API_PREFIX}/payments/callbacks/${billerCode}`,
     processRetries: `${API_PREFIX}/payments/retries/process-due`,

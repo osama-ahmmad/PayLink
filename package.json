@@ -1,4 +1,24 @@
 {
+  "name": "paylink-workspace",
+  "private": true,
+  "scripts": {
+    "test:unit": "npm --prefix backend run test:unit",
+    "test:api": "npm --prefix backend run test:api",
+    "test:e2e": "npm --prefix backend run test:e2e",
+    "test:security": "npm --prefix backend run test:security",
+    "test:integration": "npm --prefix backend run test:integration",
+    "test:all": "npm --prefix backend run test:all",
+    "perf:seed": "npm --prefix backend run perf:seed",
+    "perf:smoke": "npm --prefix backend run perf:smoke",
+    "perf:load": "npm --prefix backend run perf:load",
+    "perf:stress": "npm --prefix backend run perf:stress",
+    "perf:spike": "npm --prefix backend run perf:spike",
+    "perf:soak": "npm --prefix backend run perf:soak",
+    "qa:report": "npm --prefix backend run qa:report",
+    "qa:docker:up": "docker compose -p paylink-qa-test -f docker-compose.test.yml up -d --build --wait",
+    "qa:docker:down": "docker compose -p paylink-qa-test -f docker-compose.test.yml down -v --remove-orphans",
+    "qa:docker:logs": "npm --prefix backend run qa:docker:logs"
+  },
   "devDependencies": {
     "@nestjs/cli": "^12.0.15"
   }

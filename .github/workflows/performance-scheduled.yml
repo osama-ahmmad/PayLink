@@ -1,0 +1,82 @@
+name: PayLink Scheduled Performance Regression
+
+on:
+  schedule:
+    # Weekly controlled smoke + load baseline every Monday at 03:00 UTC against isolated test stack
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paylink-perf-scheduled
+  cancel-in-progress: false
+
+jobs:
+  controlled-perf-regression:
+    name: Controlled Smoke & Load Regression (Isolated Stack)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.1"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Boot Isolated QA Docker Compose Stack
+        run: docker compose -p paylink-qa-test -f docker-compose.test.yml up -d --build --wait
+
+      - name: Seed Isolated Performance User Pool
+        working-directory: backend
+        env:
+          PERF_BASE_URL: http://127.0.0.1:3100
+          PERF_USER_COUNT: "20"
+        run: npm run perf:seed
+
+      - name: Run k6 Smoke Baseline
+        working-directory: backend
+        env:
+          BASE_URL: http://127.0.0.1:3100
+        run: npm run perf:smoke
+
+      - name: Run Controlled k6 Mixed Load Regression
+        working-directory: backend
+        env:
+          BASE_URL: http://127.0.0.1:3100
+          VUS: "20"
+          RAMP_UP: "10s"
+          DURATION: "30s"
+          RAMP_DOWN: "5s"
+        run: npm run perf:load
+
+      - name: Collect Sanitized Docker Container Logs on Failure
+        if: failure()
+        working-directory: backend
+        run: npm run qa:docker:logs
+
+      - name: Generate Unified QA & Performance HTML Report
+        if: always()
+        working-directory: backend
+        run: npm run qa:report
+
+      - name: Upload Scheduled Performance Regression Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paylink-perf-regression-${{ github.run_id }}
+          path: backend/reports/qa
+          retention-days: 30
+
+      - name: Tear Down Isolated QA Docker Compose Stack
+        if: always()
+        run: docker compose -p paylink-qa-test -f docker-compose.test.yml down -v --remove-orphans

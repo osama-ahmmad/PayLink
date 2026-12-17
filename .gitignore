@@ -183,3 +183,6 @@ backend/test/performance/resources/test-data/generated-*
 backend/test/performance/jmeter/reports/*
 !backend/test/performance/jmeter/reports/.gitkeep
 *.jtl
+
+# Unified QA automation reports (uploaded as CI artifacts)
+backend/reports/
