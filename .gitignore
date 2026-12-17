@@ -160,6 +160,8 @@ vite.config.ts.timestamp-*
 # Docker
 .docker/
 docker-compose.override.yml
+.deploy-state.json
+.deploy-state.*.json
 
 # Docker environment files
 .env.docker

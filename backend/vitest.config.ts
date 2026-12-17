@@ -9,8 +9,13 @@ export default defineConfig({
     include: ['src/**/*.spec.ts', 'test/**/unit/**/*.spec.ts'],
     coverage: {
       provider: 'v8',
+      reporter: ['text', 'json-summary', 'lcov', 'html'],
+      reportsDirectory: './coverage',
       include: ['src/**/*.ts'],
       exclude: ['src/**/*.spec.ts', 'src/generated/**'],
+      thresholds: {
+        lines: 70,
+      },
     },
   },
 });

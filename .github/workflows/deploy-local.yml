@@ -1,0 +1,95 @@
+name: PayLink Local Deployment & Compose Verification
+
+on:
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+    inputs:
+      deploy_to_self_hosted:
+        description: "Trigger deployment on a registered local self-hosted runner ([self-hosted, paylink-local])"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paylink-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Always runs on pushes to main (GitHub-hosted runner): proves the complete
+  # 9-service Docker Compose stack builds, executes `prisma migrate deploy`,
+  # starts cleanly, passes health checks, upgrades, rolls back while preserving
+  # PostgreSQL data, and recovers automatically from a failed deployment.
+  verify-compose-deployment:
+    name: Verify Compose Deploy, Upgrade, Rollback & Recovery
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26.13.1"
+
+      - name: Prepare ephemeral CI environment file
+        run: cp .env.example .env
+
+      - name: Run DevOps script unit & static invariant tests
+        run: node --test scripts/devops-scripts.test.mjs
+
+      - name: Execute 8-scenario Compose deploy, upgrade, rollback & recovery suite
+        run: node scripts/verify-upgrade-rollback.mjs --project paylink-ci-verify --v1-tag ci-v1-${{ github.sha }} --v2-tag ci-v2-${{ github.sha }} --timeout-seconds 120
+
+      - name: Print Compose logs on failure
+        if: failure()
+        env:
+          COMPOSE_PROJECT_NAME: paylink-ci-verify
+        run: docker compose logs --tail=100
+
+      - name: Stop ephemeral CI containers
+        if: always()
+        env:
+          COMPOSE_PROJECT_NAME: paylink-ci-verify
+        run: docker compose down
+
+  # Runs ONLY when a team laptop self-hosted runner with labels
+  # `[self-hosted, paylink-local]` is registered and either:
+  #   1. Repository variable `ENABLE_SELF_HOSTED_DEPLOY` is set to `'true'`, OR
+  #   2. Manually dispatched with `deploy_to_self_hosted: true`.
+  # When no self-hosted runner is registered, this job is cleanly skipped and
+  # local deployment is performed manually via `node scripts/deploy-local.mjs`.
+  deploy-self-hosted:
+    name: Deploy to Local Self-Hosted Runner
+    needs: verify-compose-deployment
+    if: >-
+      (github.event_name == 'push' && vars.ENABLE_SELF_HOSTED_DEPLOY == 'true') ||
+      (github.event_name == 'workflow_dispatch' && inputs.deploy_to_self_hosted == true)
+    runs-on:
+      - self-hosted
+      - paylink-local
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Verify pre-configured local .env exists on runner host
+        shell: bash
+        run: |
+          if [ ! -f .env ]; then
+            echo "ERROR: .env must be pre-configured on the self-hosted runner workspace (never commit real secrets)."
+            exit 1
+          fi
+
+      - name: Deploy tagged stack locally with health verification and auto-rollback
+        run: node scripts/deploy-local.mjs --tag ${{ github.sha }} --auto-rollback --timeout-seconds 120
+
+      - name: Print container status
+        if: always()
+        run: docker compose ps -a
