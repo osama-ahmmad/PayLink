@@ -1955,12 +1955,27 @@ export class PaymentsService {
       );
     }
 
-    // 1. Deduplicate by unique externalEventId (BR-BIL-04)
+    // 1. Always verify HMAC signature BEFORE deduplication so unauthenticated
+    // callers cannot obtain HTTP 200 / payment status by replaying an externalEventId.
+    const signatureValid = this.callbackSignatureVerifier.verify({
+      biller,
+      dto,
+      headers,
+    });
+
+    // 2. Deduplicate by unique externalEventId (BR-BIL-04)
     const existingCallback = await this.prisma.paymentCallback.findUnique({
       where: { externalEventId: dto.externalEventId },
       select: { id: true, paymentId: true, processingStatus: true },
     });
     if (existingCallback) {
+      if (!signatureValid) {
+        throw new DomainException(
+          DomainErrorCode.UNAUTHORIZED,
+          'Biller callback signature verification failed',
+          HttpStatus.UNAUTHORIZED,
+        );
+      }
       this.logger.log(
         `Ignored duplicate biller callback externalEventId="${dto.externalEventId}" for Payment#${payment.id.toString()}`,
       );
@@ -1974,12 +1989,6 @@ export class PaymentsService {
         paymentStatus: payment.status,
       };
     }
-
-    const signatureValid = this.callbackSignatureVerifier.verify({
-      biller,
-      dto,
-      headers,
-    });
 
     // 2. Persist callback receipt independently before business processing
     let callbackId: bigint;

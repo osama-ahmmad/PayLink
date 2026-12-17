@@ -7,19 +7,31 @@ import {
   checkSuccessJson,
 } from '../../helpers/http-client.js';
 import { logPerfStep, logPerfStepDone } from '../../helpers/step-logger.js';
+import {
+  buildK6HandleSummary,
+  PAYLINK_SUMMARY_TREND_STATS,
+} from '../../helpers/summary-reporter.js';
 
 const SUITE = 'K6-01-SMOKE';
 const seededUsers = loadSeededUsers();
 const smokeCfg = PERF_CONFIG.thresholds.smoke;
 
 export const options = {
+  summaryTrendStats: PAYLINK_SUMMARY_TREND_STATS,
   vus: Number(__ENV.VUS || smokeCfg.vus),
   duration: __ENV.DURATION || smokeCfg.duration,
   thresholds: {
     http_req_failed: [`rate<=${smokeCfg.maxErrorRate}`],
-    http_req_duration: [`p(95)<=${smokeCfg.p95Ms}`],
+    http_req_duration: [
+      `med<=${smokeCfg.p50Ms || 150}`,
+      `p(95)<=${smokeCfg.p95Ms}`,
+      `p(99)<=${smokeCfg.p99Ms || 750}`,
+    ],
+    checks: ['rate>=0.99'],
   },
 };
+
+export const handleSummary = buildK6HandleSummary('smoke');
 
 export function setup() {
   logPerfStep(SUITE, 1, `Verify /health/db at ${PERF_CONFIG.baseUrl}`);

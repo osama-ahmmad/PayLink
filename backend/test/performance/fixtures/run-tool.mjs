@@ -12,7 +12,7 @@
  *   node test/performance/fixtures/run-tool.mjs jmeter-cli <jmx-relative-path> <report-name> [jmeter args...]
  */
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -41,7 +41,14 @@ function resolveK6Binary() {
         ]
       : ['/usr/local/bin/k6', '/usr/bin/k6', '/opt/homebrew/bin/k6'],
   );
-  return found ?? (isWindows ? 'k6.exe' : 'k6');
+  if (found) {
+    return found;
+  }
+  const probe = spawnSync(isWindows ? 'k6.exe' : 'k6', ['version'], {
+    stdio: 'ignore',
+    shell: false,
+  });
+  return probe.status === 0 ? (isWindows ? 'k6.exe' : 'k6') : null;
 }
 
 function resolveJMeterHome() {
@@ -110,11 +117,75 @@ async function main() {
     if (!targetPath) {
       throw new Error('Missing k6 suite path');
     }
+    const k6ReportsDir = resolve(process.cwd(), 'reports', 'qa', 'k6');
+    mkdirSync(k6ReportsDir, { recursive: true });
+
     const k6Bin = resolveK6Binary();
-    const absScript = resolve(process.cwd(), targetPath);
     const k6Extra = [reportName, ...extraArgs].filter(Boolean);
-    console.log(`[perf] Running k6 (${k6Bin}) -> ${targetPath}`);
-    const code = await runCommand(k6Bin, ['run', ...k6Extra, absScript]);
+
+    if (k6Bin) {
+      const absScript = resolve(process.cwd(), targetPath);
+      console.log(`[perf] Running local k6 (${k6Bin}) -> ${targetPath}`);
+      const code = await runCommand(k6Bin, ['run', ...k6Extra, absScript]);
+      process.exit(code);
+    }
+
+    // Zero-install Docker fallback using official grafana/k6 image
+    const posixScript = targetPath.replaceAll('\\', '/');
+    const rawBaseUrl = process.env.BASE_URL ?? 'http://127.0.0.1:3100';
+    const dockerBaseUrl = rawBaseUrl
+      .replace('://127.0.0.1', '://host.docker.internal')
+      .replace('://localhost', '://host.docker.internal');
+
+    const forwardedKeys = [
+      'VUS',
+      'DURATION',
+      'RAMP_UP',
+      'RAMP_DOWN',
+      'TARGET_RPS',
+      'BASELINE_VUS',
+      'PEAK_VUS',
+      'WARMUP_DURATION',
+      'SURGE_DURATION',
+      'HOLD_DURATION',
+      'DROP_DURATION',
+      'COOLDOWN_DURATION',
+      'STAGE1_VUS',
+      'STAGE2_VUS',
+      'STAGE3_VUS',
+      'STAGE1_DURATION',
+      'STAGE2_DURATION',
+      'STAGE3_DURATION',
+      'RECOVERY_DURATION',
+      'ALLOW_STRESS_TEST',
+      'ALLOW_SOAK_TEST',
+      'K6_SUMMARY_OUT',
+      'PERF_USERS_FILE',
+    ];
+    const dockerEnvArgs = ['-e', `BASE_URL=${dockerBaseUrl}`];
+    for (const key of forwardedKeys) {
+      if (process.env[key] !== undefined) {
+        dockerEnvArgs.push('-e', `${key}=${process.env[key]}`);
+      }
+    }
+
+    console.log(
+      `[perf] Local k6 binary not found; running grafana/k6 via Docker -> ${posixScript} (BASE_URL=${dockerBaseUrl})`,
+    );
+    const code = await runCommand('docker', [
+      'run',
+      '--rm',
+      '--add-host=host.docker.internal:host-gateway',
+      '-v',
+      `${process.cwd()}:/work`,
+      '-w',
+      '/work',
+      ...dockerEnvArgs,
+      'grafana/k6',
+      'run',
+      ...k6Extra,
+      posixScript,
+    ]);
     process.exit(code);
   }
 

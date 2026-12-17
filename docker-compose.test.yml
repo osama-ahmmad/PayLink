@@ -1,0 +1,238 @@
+# Isolated PayLink QA Automation Test Infrastructure
+#
+# Completely isolated from local development containers, ports, networks, and volumes:
+#   - Project name:   paylink-qa-test (`docker compose -p paylink-qa-test -f docker-compose.test.yml ...`)
+#   - Host ports:     app=3100, db=5543, redis=6389, electroco=4101, aquaco=4102, topupnet=4103
+#   - Ephemeral data: tmpfs only (NEVER touches local dev postgres_data or redis_data)
+#   - Credentials:    deterministic test-only values (NEVER use production secrets)
+
+services:
+  db-test:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_TEST_DB:-paylink_qa_test}
+      POSTGRES_USER: ${POSTGRES_TEST_USER:-paylink_qa_user}
+      POSTGRES_PASSWORD: ${POSTGRES_TEST_PASSWORD:-paylink_qa_password}
+    ports:
+      - "127.0.0.1:${POSTGRES_TEST_PORT:-5543}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+    networks:
+      - paylink-qa-test-network
+
+  redis-test:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:${REDIS_TEST_PORT:-6389}:6379"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
+    networks:
+      - paylink-qa-test-network
+
+  db-migrate-test:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: builder
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_TEST_USER:-paylink_qa_user}:${POSTGRES_TEST_PASSWORD:-paylink_qa_password}@db-test:5432/${POSTGRES_TEST_DB:-paylink_qa_test}?schema=public
+    depends_on:
+      db-test:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - paylink-qa-test-network
+
+  mock-electroco-test:
+    build:
+      context: ./mock-billers
+      dockerfile: electroco/Dockerfile
+    ports:
+      - "127.0.0.1:${ELECTROCO_TEST_PORT:-4101}:4001"
+    environment:
+      NODE_ENV: development
+      PORT: 4001
+      ELECTROCO_SIGNING_SECRET: ${QA_ELECTROCO_SIGNING_SECRET:-paylink_qa_test_electroco_v2_signing_secret_32}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4001/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+    networks:
+      - paylink-qa-test-network
+
+  mock-aquaco-test:
+    build:
+      context: ./mock-billers
+      dockerfile: aquaco/Dockerfile
+    ports:
+      - "127.0.0.1:${AQUACO_TEST_PORT:-4102}:4002"
+    environment:
+      NODE_ENV: development
+      PORT: 4002
+      MOCK_DEFAULT_DELAY_MS: 0
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4002/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+    networks:
+      - paylink-qa-test-network
+
+  mock-topupnet-test:
+    build:
+      context: ./mock-billers
+      dockerfile: topupnet/Dockerfile
+    ports:
+      - "127.0.0.1:${TOPUPNET_TEST_PORT:-4103}:4003"
+    environment:
+      NODE_ENV: development
+      PORT: 4003
+      TOPUPNET_CALLBACK_URL: http://app-test:3000/api/v1/payments/callbacks/TOPUPNET
+      TOPUPNET_CALLBACK_DELAY_MS: 300
+      BILLER_CALLBACK_SECRET: ${QA_BILLER_CALLBACK_SECRET:-paylink_qa_test_callback_hmac_secret_32_chars}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4003/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+    networks:
+      - paylink-qa-test-network
+
+  app-test:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:${APP_TEST_PORT:-3100}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      LOG_HTTP_DIAGNOSTICS: "true"
+      DATABASE_URL: postgresql://${POSTGRES_TEST_USER:-paylink_qa_user}:${POSTGRES_TEST_PASSWORD:-paylink_qa_password}@db-test:5432/${POSTGRES_TEST_DB:-paylink_qa_test}?schema=public
+      JWT_SECRET: ${QA_JWT_SECRET:-paylink_qa_test_jwt_secret_minimum_32_characters_long}
+      JWT_EXPIRES_IN_SECONDS: 3600
+      BILLER_CALLBACK_SECRET: ${QA_BILLER_CALLBACK_SECRET:-paylink_qa_test_callback_hmac_secret_32_chars}
+      ELECTROCO_BASE_URL: http://mock-electroco-test:4001
+      ELECTROCO_SIGNING_SECRET: ${QA_ELECTROCO_SIGNING_SECRET:-paylink_qa_test_electroco_v2_signing_secret_32}
+      AQUACO_BASE_URL: http://mock-aquaco-test:4002/soap
+      TOPUPNET_BASE_URL: http://mock-topupnet-test:4003
+      TOPUPNET_CALLBACK_URL: http://app-test:3000/api/v1/payments/callbacks/TOPUPNET
+      REDIS_URL: redis://redis-test:6379
+      NOTIFICATION_MAX_RETRIES: 3
+      NOTIFICATION_RETRY_BASE_DELAY_MS: 200
+      RECONCILIATION_STREAM_KEY: paylink:qa:reconciliation:events
+      RECONCILIATION_CONSUMER_GROUP: paylink-qa-reconciliation-workers
+    depends_on:
+      db-migrate-test:
+        condition: service_completed_successfully
+      redis-test:
+        condition: service_healthy
+      mock-electroco-test:
+        condition: service_healthy
+      mock-aquaco-test:
+        condition: service_healthy
+      mock-topupnet-test:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/health/db').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+    networks:
+      - paylink-qa-test-network
+
+  notification-worker-test:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["node", "dist/worker/notifications.worker.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_TEST_USER:-paylink_qa_user}:${POSTGRES_TEST_PASSWORD:-paylink_qa_password}@db-test:5432/${POSTGRES_TEST_DB:-paylink_qa_test}?schema=public
+      REDIS_URL: redis://redis-test:6379
+      NOTIFICATION_MAX_RETRIES: 3
+      NOTIFICATION_RETRY_BASE_DELAY_MS: 200
+      NOTIFICATION_WORKER_POLL_INTERVAL_MS: 300
+    depends_on:
+      db-migrate-test:
+        condition: service_completed_successfully
+      redis-test:
+        condition: service_healthy
+    networks:
+      - paylink-qa-test-network
+
+  reconciliation-worker-test:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["node", "dist/worker/reconciliation.worker.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_TEST_USER:-paylink_qa_user}:${POSTGRES_TEST_PASSWORD:-paylink_qa_password}@db-test:5432/${POSTGRES_TEST_DB:-paylink_qa_test}?schema=public
+      REDIS_URL: redis://redis-test:6379
+      RECONCILIATION_STREAM_KEY: paylink:qa:reconciliation:events
+      RECONCILIATION_CONSUMER_GROUP: paylink-qa-reconciliation-workers
+      RECONCILIATION_CONSUMER_NAME: reconciliation-qa-worker-1
+      RECONCILIATION_MAX_PUBLISH_RETRIES: 5
+      RECONCILIATION_PUBLISH_RETRY_BASE_DELAY_MS: 200
+      RECONCILIATION_MAX_CONSUME_RETRIES: 3
+      RECONCILIATION_CLAIM_IDLE_MS: 5000
+      RECONCILIATION_WORKER_POLL_INTERVAL_MS: 300
+    depends_on:
+      db-migrate-test:
+        condition: service_completed_successfully
+      redis-test:
+        condition: service_healthy
+    networks:
+      - paylink-qa-test-network
+
+networks:
+  paylink-qa-test-network:
+    driver: bridge

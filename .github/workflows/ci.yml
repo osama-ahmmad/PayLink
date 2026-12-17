@@ -1,8 +1,10 @@
-name: PayLink CI
+name: PayLink CI & QA Automation
 
 on:
   push:
-
+    branches:
+      - main
+      - '**'
   pull_request:
     branches:
       - main
@@ -15,8 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-ci:
-    name: Backend CI (Lint, Typecheck, Coverage, PostgreSQL + Redis E2E)
+  backend-qa-pr:
+    name: Lint, Typecheck, Unit, API, Security & Safe E2E
     runs-on: ubuntu-latest
 
     services:
@@ -80,6 +82,9 @@ jobs:
       - name: Unit tests with coverage enforcement (>= 70% lines)
         run: npm run test:cov
 
+      - name: Unit Tests (JUnit + JSON + Diagnostics)
+        run: npm run test:unit
+
       - name: Publish coverage summary
         if: always()
         working-directory: .
@@ -100,22 +105,104 @@ jobs:
           node --test scripts/devops-scripts.test.mjs scripts/verify-client.test.mjs
           node scripts/verify-upgrade-rollback.mjs --dry-run
 
-      - name: Deploy Prisma migrations to test database
+      - name: Deploy Prisma migrations to isolated PostgreSQL
         env:
           DATABASE_URL: postgresql://paylink_test:paylink_test_password@127.0.0.1:5432/paylink_test?schema=public
         run: npm run db:migrate:deploy
 
-      - name: PostgreSQL & Redis E2E tests
+      - name: API Automation Suite (Unit + E2E)
         env:
           DATABASE_URL: postgresql://paylink_test:paylink_test_password@127.0.0.1:5432/paylink_test?schema=public
+          JWT_SECRET: paylink_ci_test_jwt_secret_minimum_32_characters_long
+          BILLER_CALLBACK_SECRET: paylink_ci_test_callback_hmac_secret_32_chars
+        run: npm run test:api
+
+      - name: Security & RBAC Regression Suite
+        env:
+          DATABASE_URL: postgresql://paylink_test:paylink_test_password@127.0.0.1:5432/paylink_test?schema=public
+          JWT_SECRET: paylink_ci_test_jwt_secret_minimum_32_characters_long
+          BILLER_CALLBACK_SECRET: paylink_ci_test_callback_hmac_secret_32_chars
+        run: npm run test:security
+
+      - name: Safe E2E & Financial Workflow Suites
+        env:
           REDIS_URL: redis://127.0.0.1:6379
           REQUIRE_LIVE_REDIS: "true"
+          DATABASE_URL: postgresql://paylink_test:paylink_test_password@127.0.0.1:5432/paylink_test?schema=public
+          JWT_SECRET: paylink_ci_test_jwt_secret_minimum_32_characters_long
+          BILLER_CALLBACK_SECRET: paylink_ci_test_callback_hmac_secret_32_chars
         run: npm run test:e2e
+
+      - name: Generate Unified QA Report (HTML + JSON)
+        if: always()
+        run: npm run qa:report
+
+      - name: Upload QA Reports & Failure Diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paylink-qa-reports-${{ github.run_id }}
+          path: backend/reports/qa
+          retention-days: 14
+
+  main-full-stack-integration:
+    name: Main Regression — Isolated Docker Stack Integration
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [backend-qa-pr]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26.13.1"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Boot Isolated QA Docker Compose Stack
+        run: docker compose -p paylink-qa-test -f docker-compose.test.yml up -d --build --wait
+
+      - name: Run Full Stack Integration Tests (API + DB + Redis + Workers + Mock Billers)
+        working-directory: backend
+        env:
+          QA_STACK_URL: http://127.0.0.1:3100
+          QA_TEST_DATABASE_URL: postgresql://paylink_qa_user:paylink_qa_password@127.0.0.1:5543/paylink_qa_test?schema=public
+          DATABASE_URL: postgresql://paylink_qa_user:paylink_qa_password@127.0.0.1:5543/paylink_qa_test?schema=public
+        run: npm run test:integration
+
+      - name: Collect Sanitized Docker Container Logs on Failure
+        if: failure()
+        working-directory: backend
+        run: npm run qa:docker:logs
+
+      - name: Generate Unified Integration QA Report
+        if: always()
+        working-directory: backend
+        run: npm run qa:report
+
+      - name: Upload Full Stack Integration Reports & Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paylink-integration-qa-${{ github.run_id }}
+          path: backend/reports/qa
+          retention-days: 14
+
+      - name: Tear Down Isolated QA Docker Compose Stack
+        if: always()
+        run: docker compose -p paylink-qa-test -f docker-compose.test.yml down -v --remove-orphans
 
   docker-images:
     name: Build Docker Images & Validate Compose
     runs-on: ubuntu-latest
-    needs: backend-ci
+    needs: backend-qa-pr
 
     steps:
       - name: Checkout repository

@@ -6,4 +6,4 @@ localResources:
     - ../postman/collections/paylink-wallet-financial
     - ../postman/collections/paylink-payment-processing
 workspace:
-  id: ''
+  id: fcc4f021-88e7-4619-8f19-254ebb43a351
