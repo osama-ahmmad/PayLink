@@ -20,7 +20,7 @@
 
 ---
 
-## 2. Team Ownership Groups (16 Bounded Domain Modules)
+## 2. Team Ownership Groups (17 Bounded Domain Modules)
 
 ### Group 1 — Identity & Administration (`backend/src/modules/identity-administration/`)
 - **Owner:** **Shimaa**
@@ -45,7 +45,7 @@
 
 | Module | Path (`backend/src/...`) | Primary Prisma Models | Traceable Requirements | DTOs / Interfaces / Policies | Dependencies | Planned Authorization | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **billers** | `modules/biller-management/billers/` | `Biller`, `BillerServiceSchema` | `FR-06`, `FR-07`, `FR-15`, `US-08..10`, `UC-10`, `BR-BIL-01`, `BR-BIL-03` | `CreateBillerDto`, `UpdateBillerDto`, `UpdateBillerStatusDto`, `UpdateBillerServiceSchemasDto`, `ListBillersQueryDto`, `BillerSchemaValidationService`, `BillerAdapter` port + `ElectroCoAdapter`, `AquaCoAdapter`, `TopUpNetAdapter`, `NetCoAdapter`, `BillerAdapterFactory` (+ runnable Docker mock servers in `mock-billers/`) | `PrismaModule`, `AuditModule` | `CUSTOMER`/`AGENT`/`SUPPORT` (active catalog & schema read); `ADMIN` (create/update/status/schemas & full listing) | **Implemented & Tested (Live Mock Servers + PostgreSQL E2E)** |
+| **billers** | `modules/biller-management/billers/` | `Biller`, `BillerServiceSchema` | `FR-06`, `FR-07`, `FR-15`, `US-08..10`, `UC-10`, `BR-BIL-01`, `BR-BIL-03`, `NFR-MOD-01` | `CreateBillerDto`, `UpdateBillerDto`, `UpdateBillerStatusDto`, `UpdateBillerServiceSchemasDto`, `ListBillersQueryDto`, `BillerSchemaValidationService`, `BillerAdapter` port + `ElectroCoAdapter` (REST API v2, exact `BigInt` piaster math, HMAC-SHA256 signing via `electroco-v2.util.ts`), `AquaCoAdapter`, `TopUpNetAdapter`, `NetCoAdapter`, `BillerAdapterFactory` (+ runnable Docker mock servers in `mock-billers/`) | `PrismaModule`, `AuditModule` | `CUSTOMER`/`AGENT`/`SUPPORT` (active catalog & schema read); `ADMIN` (create/update/status/schemas & full listing) | **Implemented & Tested (ElectroCo v2 + Live Mock Servers + PostgreSQL E2E)** |
 | **bill-inquiries** | `modules/biller-management/bill-inquiries/` | `BillInquiry` | `FR-08`, `US-11`, `US-12`, `APR-07`, `UC-01`, `UC-02` | `CreateBillInquiryDto`, `ListBillInquiriesQueryDto`, `BillInquiryResponseDto`, `PaymentInquiryContextDto` (`validateInquiryForPayment`, `markInquiryConsumed`) | `PrismaModule`, `BillersModule`, `FeesModule` | `CUSTOMER`, `AGENT` (create & list own); Owner or `SUPPORT`/`ADMIN` (read by ID/reference) | **Implemented & Tested (Live Mock Servers + PostgreSQL E2E)** |
 
 ---
@@ -88,34 +88,33 @@
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **audit** | `modules/supporting/audit/` | `AuditLog` | `FR-25`, `NFR-AUD-01`, `UC-12`, `APR-11`, `DEC-06` | `RecordAuditLogInput`, `AuditLogResponseDto`, `ListAuditLogsQueryDto`, `AUDIT_ENTITY_TYPES` | `PrismaModule` | Owned by **Shimaa**. Preserves immutable financial & administrative audit logging across all groups (`trg_audit_logs_immutable`), sanitizes secrets/KYC refs, and exposes read-only Admin/Support query APIs (`/api/v1/audit-logs`). | **Implemented & Tested** |
 | **fraud** | `modules/supporting/fraud/` | *(Reads `LimitConfiguration` via `LimitsService`, `User` via `UsersService`, read-only `Payment` windows)* | `FR-18`, `FR-19`, `UC-09`, `BR-PAY-01..02`, `BR-FRD-01` | `FraudEvaluationOptions`, `FraudCheckContext`, `FraudCheckHandler`, `AccountStatusFraudCheck`, `SinglePaymentLimitFraudCheck`, `RollingDailyLimitFraudCheck`, `VelocityLimitFraudCheck` (Chain of Responsibility) | `PrismaModule`, `UsersModule`, `LimitsModule` | Owned by **Shimaa**. Executes ordered pre-hold fraud & limit checks atomically inside caller's wallet-locked `tx` without owning balances, ledger postings, or payment transitions. | **Implemented & Tested** |
-| **notifications** | `modules/supporting/notifications/` | `Notification`, `OutboxEvent` | `FR-22`, `FR-23`, `US-26`, `BR-NOT-01` | `NotificationAdapter`, `OutboundNotificationPayload`, `OutboxRelayService`, Redis Streams broker (`ADR-002`) | `PrismaModule` | Owned by **Osama**. Asynchronous outbox + standalone worker (`dist/worker/notifications.worker.js`); intentionally exposes no HTTP routes in OpenAPI. | **Implemented & Tested** |
-| **promotions** | `modules/supporting/promotions/` | `Promotion` | `FR-16`, `FR-24`, `US-31`, `BR-FEE-04`, `APR-08` | `ConfigurePromotionDto`, `ListPromotionsQueryDto`, `PromotionResponseDto` | `PrismaModule`, `BillersModule`, `AuditModule` | Remains an independent domain module separated from `Biller` and `FeeConfiguration`; exposes 3 Admin endpoints (`/api/v1/promotions`) documented in OpenAPI. | **Implemented & Tested** |
+| **notifications** | `modules/supporting/notifications/` | `Notification`, `OutboxEvent` *(disjoint `ALL_NOTIFICATION_EVENT_TYPES`)* | `FR-22`, `FR-23`, `US-26`, `BR-NOT-01`, `ADR-002` | `NotificationAdapter` (`Sms`/`Push`/`Email`), `NotificationAdapterRegistry`, `NotificationTemplateEngine`, `OutboundNotificationPayload`, `NotificationEventObserver`, `OutboxRelayService`, `RedisStreamsNotificationBroker` / `InMemoryNotificationBroker` (via shared `RedisStreamsClient`) | `PrismaModule` | Owned by **Osama**. Transactional outbox + Redis Streams (`paylink:notifications:events`) + standalone `notification-worker` (`dist/worker/notifications.worker.js`); intentionally exposes **0 HTTP routes** in OpenAPI. | **Implemented & Tested (Phase 2 Broker Evolution Complete)** |
+| **promotions** | `modules/supporting/promotions/` | `Promotion` | `FR-16`, `FR-24`, `US-31`, `BR-FEE-04`, `APR-08` | `ConfigurePromotionDto`, `ListPromotionsQueryDto`, `PromotionResponseDto`, `PromotionsService` (`findActivePromotionForBiller`, `configurePromotion`, `listPromotions`, `listPromotionsForBiller`) | `PrismaModule`, `BillersModule`, `AuditModule` | Remains an independent domain module separated from `Biller` and `FeeConfiguration`; exposes **3 Admin HTTP endpoints** (`/api/v1/promotions`, `/api/v1/promotions/billers/:billerId`) documented in `docs/openapi.json` and consumed by `FeesService`. | **Implemented & Tested** |
 
 ---
 
 ## 3. Team Ownership & API Testing Matrix
 
-> `app` (`GET /`), `health` (`GET /health/db`), **Group 1 — Identity & Administration** (`auth`, `users`, `kyc`, `limits`), and **Group 3 — Wallet & Financial Management** (`wallets`, `ledger`, `fees`) under `/api/v1/...` have implemented HTTP endpoints and Postman collections. API tester assignments remain **Unassigned** until confirmed by the team.
-> `app` (`GET /`), `health` (`GET /health/db`), **Group 1 — Identity & Administration** (`auth`, `users`, `kyc`, `limits`), **Group 2 — Biller Management** (`billers`, `bill-inquiries`), and **Group 4 — Payment Processing** (`payments`, `refunds`, `disputes`) under `/api/v1/...` have implemented HTTP endpoints and Postman collections. API tester assignments remain **Unassigned** until confirmed by the team.
+> All **17 HTTP controllers (78 operations across 65 paths, 104 schemas)** in `docs/openapi.json` are implemented and verified by unit & PostgreSQL 17 E2E suites (`70/70` unit files, `44/44` E2E files). `FraudModule` and `NotificationsModule` are intentionally non-HTTP internal/worker modules (0 routes). API tester assignments remain **Unassigned** until confirmed by the team.
 
-| Group | Module | Backend Owner | API Tester | Postman Collection Path | Implementation Status |
+| Group | Module | Backend Owner | HTTP Routes (`docs/openapi.json`) | Postman Collection Path | Implementation Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| Infrastructure | `app` (Root) | Shared | Unassigned | `backend/postman/collections/paylink-system/` | **Implemented** (`GET /`) |
-| Infrastructure | `health` | Shared | Unassigned | `backend/postman/collections/paylink-system/` | **Implemented** (`GET /health/db`) |
-| Group 1 — Identity & Admin | `auth` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Auth/` | **Implemented & Tested** |
-| Group 1 — Identity & Admin | `users` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Users/` | **Implemented & Tested** |
-| Group 1 — Identity & Admin | `kyc` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/KYC/` | **Implemented & Tested** |
-| Group 1 — Identity & Admin | `limits` | **Shimaa** | Unassigned | `backend/postman/collections/paylink-identity-administration/Admin Limits/` | **Implemented & Tested** |
-| Group 2 — Biller Management | `billers` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Billers/` & `Service Schemas/` | **Implemented** |
-| Group 2 — Biller Management | `bill-inquiries` | **Ahmed** | Unassigned | `backend/postman/collections/paylink-biller-management/Bill Inquiries/` | **Implemented** |
-| Group 3 — Wallet & Financial | `wallets` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Wallets/` *(folders ready; endpoints planned)* | Ready for Sprint |
-| Group 3 — Wallet & Financial | `ledger` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Ledger/` *(folders ready; endpoints planned)* | Ready for Sprint |
-| Group 3 — Wallet & Financial | `fees` | **Mohammed** | Unassigned | `backend/postman/collections/paylink-wallet-financial/Fees/` *(folders ready; endpoints planned)* | Ready for Sprint |
-| Group 3 — Wallet & Financial | `reconciliation` | **Ahmed** *(Phase 2 Supporting Owner; module kept under `wallet-financial/`)* | Unassigned | `backend/postman/collections/paylink-wallet-financial/Reconciliation/` *(6 live routes; Postman collection pending)* | **Implemented & Tested** |
-| Group 4 — Payment Processing | `payments` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/{Payments,Callbacks,Retries}/` | **Implemented & Tested** |
-| Group 4 — Payment Processing | `refunds` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Refunds/` | **Implemented & Tested** |
-| Group 4 — Payment Processing | `disputes` | **Osama** | Unassigned | `backend/postman/collections/paylink-payment-processing/Disputes/` | **Implemented & Tested** |
-| Supporting (Cross-Cutting) | `audit` | **Shimaa** | Unassigned | *(3 read-only query endpoints live; Postman collection pending)* | **Implemented & Tested** |
-| Supporting (Cross-Cutting) | `fraud` | **Shimaa** | Unassigned | *(Cross-cutting service invoked via `POST /api/v1/payments`)* | **Implemented & Tested** |
-| Supporting (Cross-Cutting) | `notifications` | **Osama** | Unassigned | *(Async worker & Redis Streams — no HTTP endpoints by design)* | **Implemented & Tested** |
-| Supporting (Cross-Cutting) | `promotions` | Shared | Unassigned | *(3 Admin endpoints live & documented in `docs/openapi.json`)* | **Implemented & Tested** |
+| Infrastructure | `app` (Root) | Shared | 1 (`GET /`) | `backend/postman/collections/paylink-system/` | **Implemented & Tested** |
+| Infrastructure | `health` | Shared | 1 (`GET /health/db`) | `backend/postman/collections/paylink-system/` | **Implemented & Tested** |
+| Group 1 — Identity & Admin | `auth` | **Shimaa** | 2 | `backend/postman/collections/paylink-identity-administration/Auth/` | **Implemented & Tested** |
+| Group 1 — Identity & Admin | `users` | **Shimaa** | 9 | `backend/postman/collections/paylink-identity-administration/Users/` | **Implemented & Tested** |
+| Group 1 — Identity & Admin | `kyc` | **Shimaa** | 5 | `backend/postman/collections/paylink-identity-administration/KYC/` | **Implemented & Tested** |
+| Group 1 — Identity & Admin | `limits` | **Shimaa** | 3 | `backend/postman/collections/paylink-identity-administration/Admin Limits/` | **Implemented & Tested** |
+| Group 2 — Biller Management | `billers` | **Ahmed** | 8 | `backend/postman/collections/paylink-biller-management/Billers/` & `Service Schemas/` | **Implemented & Tested (ElectroCo v2)** |
+| Group 2 — Biller Management | `bill-inquiries` | **Ahmed** | 4 | `backend/postman/collections/paylink-biller-management/Bill Inquiries/` | **Implemented & Tested** |
+| Group 3 — Wallet & Financial | `wallets` | **Mohammed** | 9 | `backend/postman/collections/paylink-wallet-financial/Wallets/` | **Implemented & Tested** |
+| Group 3 — Wallet & Financial | `ledger` | **Mohammed** | 1 | `backend/postman/collections/paylink-wallet-financial/Ledger/` | **Implemented & Tested** |
+| Group 3 — Wallet & Financial | `fees` | **Mohammed** | 4 | `backend/postman/collections/paylink-wallet-financial/Fees/` | **Implemented & Tested** |
+| Group 3 — Wallet & Financial | `reconciliation` | **Ahmed** *(Broker Evolution: Shimaa)* | 6 (+ Redis Streams worker) | `backend/postman/collections/paylink-wallet-financial/Reconciliation/` *(6 live routes; Postman collection pending)* | **Implemented & Tested (Redis Streams + Worker)** |
+| Group 4 — Payment Processing | `payments` | **Osama** | 10 | `backend/postman/collections/paylink-payment-processing/{Payments,Callbacks,Retries}/` | **Implemented & Tested** |
+| Group 4 — Payment Processing | `refunds` | **Osama** | 3 | `backend/postman/collections/paylink-payment-processing/Refunds/` | **Implemented & Tested** |
+| Group 4 — Payment Processing | `disputes` | **Osama** | 6 | `backend/postman/collections/paylink-payment-processing/Disputes/` | **Implemented & Tested** |
+| Supporting (Cross-Cutting) | `audit` | **Shimaa** | 3 | *(3 read-only query endpoints live; Postman collection pending)* | **Implemented & Tested** |
+| Supporting (Cross-Cutting) | `fraud` | **Shimaa** | 0 *(internal Chain of Responsibility)* | *(Cross-cutting service invoked atomically inside `POST /api/v1/payments`)* | **Implemented & Tested** |
+| Supporting (Cross-Cutting) | `notifications` | **Osama** | 0 *(async outbox + Redis Streams worker)* | *(Standalone `notification-worker`, `ADR-002` — no HTTP endpoints by design)* | **Implemented & Tested (Redis Streams + Worker)** |
+| Supporting (Cross-Cutting) | `promotions` | Shared | 3 | *(3 Admin endpoints live & documented in `docs/openapi.json`)* | **Implemented & Tested** |

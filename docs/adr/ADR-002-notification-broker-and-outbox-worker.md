@@ -4,6 +4,7 @@
 **Date:** 2026-12-13 (Updated 2026-12-17)
 **Authors:** Osama (`NotificationsModule` & `Payment Processing` Owner), Shimaa (Reconciliation Broker Evolution)
 **Related Requirements:** `FR-22`, `FR-23`, `FR-26`, `BR-NOT-01`, `NFR-RESI-01`, `NFR-CORR-01`, `NFR-MOD-01`, `RISK-06`, Hard Case #5, Hard Case #7, Brief Phase 2 (Architecture Evolution & ADRs)
+**Related ADRs:** [ADR-001](ADR-001-architecture-style.md) (Architecture Style), [ADR-003](ADR-003-data-ownership-and-ledger.md) (Data Ownership & Double-Entry Ledger)
 
 ---
 
@@ -97,6 +98,7 @@ To complete the Brief §3.4 requirement (*"evolving Notifications and Reconcilia
 
 ### Trade-Offs Recorded
 - **Single Shared Redis Instance vs. Separate Redis per Domain:** Reusing the single AOF-enabled `redis:7-alpine` container with isolated stream keys and consumer groups keeps Docker Compose lightweight and satisfies operational simplicity, at the cost of shared Redis memory/IO budget (acceptable for PayLink's scope; separable later by setting distinct broker URLs).
+- **Shared `AppModule` Worker Bootstrap & Shared PostgreSQL `outbox_events` Table:** Both `backend/src/worker/notifications.worker.ts` and `backend/src/worker/reconciliation.worker.ts` currently boot via `NestFactory.createApplicationContext(AppModule)` and share the single PostgreSQL 17 database (`outbox_events` partitioned strictly by disjoint `ALL_NOTIFICATION_EVENT_TYPES` vs. `RECONCILIATION_OUTBOX_EVENT_TYPES`). This provides process-level crash isolation and independent worker loops (`docker-compose.yml`) while preserving ACID outbox writes and in-process `ReconciliationService -> PaymentsService` resolution, at the cost of sharing one container image and DI container (see `ADR-001` and `ADR-003`).
 - **In-Process Consumer Retry Counter & Dead-Letter Logging vs. Separate DLQ Table/Stream:** Avoiding schema changes keeps zero migration churn and preserves full compatibility with existing database contract tests; cross-restart crash recovery is guaranteed by Redis PEL (`XREADGROUP ... 0` + `XAUTOCLAIM`) and durable PostgreSQL `file_checksum` idempotency, while persistent dead-letter storage in a dedicated Redis DLQ stream or DB table remains a straightforward future enhancement.
 
 ---
