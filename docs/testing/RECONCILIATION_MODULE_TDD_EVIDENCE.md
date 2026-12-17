@@ -59,3 +59,35 @@ Executed inside `node:26-alpine` (`paylink-app:latest`, Node `v26.14.0`) against
 | All Unit Tests | `npx vitest run --testTimeout=20000` | **PASSED** — **42/42 files, 244/244 tests** |
 | ReconciliationModule Coverage | `npx vitest run --coverage --coverage.include="src/modules/wallet-financial/reconciliation/**/*.ts" src/modules/wallet-financial/reconciliation/` | **PASSED** — **91.44% lines** (`reconciliation.service.ts` 89.02%, `reconciliation.controller.ts` 100%, `reconciliation-matcher.util.ts` 92.40%, `settlement-csv.parser.ts` 96.07%, `reconciliation-event.consumer.ts` 90.00%, `outbox-reconciliation-event.publisher.ts` 100%, `local-settlement-file.storage.ts` 88.23%) |
 | All PostgreSQL 17 E2E Suites | `npx vitest run --config ./vitest.config.e2e.ts --testTimeout=30000 --maxWorkers=2` | **PASSED** — **8/8 files, 64/64 tests** (including **8/8** in `test/reconciliation.e2e-spec.ts`) |
+
+---
+
+## 4. Phase 2 Broker Evolution TDD Evidence (`2026-12-17`)
+
+**Branch:** `feat/reconciliation-broker-evolution`
+**Owner:** Shimaa (Reconciliation Event-Driven Broker Evolution)
+**Requirements:** Brief §3.4 / §5.1 (Phase 2 Event-Driven Architecture Evolution), `ADR-002`, `FR-26`, `NFR-CORR-01`, `NFR-RESI-01`, `NFR-MOD-01`, `RISK-06`
+
+### 4.1 TDD Commit Sequence
+
+| Phase | Commit Hash | Commit Message | Outcome Recorded |
+| :--- | :--- | :--- | :--- |
+| **RED** | `4d5a520` | `test(reconciliation): add failing RED tests for Redis Streams broker, outbox relay, retries, and restart recovery` | Executed `npx vitest run src/common/broker/redis-streams.client.spec.ts src/modules/wallet-financial/reconciliation/broker/redis-streams-reconciliation.broker.spec.ts src/modules/wallet-financial/reconciliation/events/reconciliation-outbox-relay.service.spec.ts` → **3/3 test files failed** (missing modules before implementation). |
+| **GREEN** | `6afe6cd` | `feat(reconciliation): extract shared RedisStreamsClient and implement durable Reconciliation broker, publisher, consumer, and outbox relay` | Extracted domain-agnostic `common/broker/redis-streams.client.ts`, refactored `RedisStreamsNotificationBroker` onto it, implemented `RedisStreamsReconciliationBroker`, `InMemoryReconciliationBroker`, `BrokerReconciliationEventPublisher`, `ReconciliationOutboxRelayService`, enhanced `ReconciliationEventConsumer`, preserved strict transactional outbox in `ReconciliationService`, and wired `ReconciliationModule` (`OnModuleDestroy`). Executed `vitest` (15/15 files, 64/64 tests), `typecheck` (0 errors), and `lint` (0 errors). |
+| **WORKER & COMPOSE** | `5a38e54` | `feat(reconciliation): add standalone reconciliation-worker, env validation, and Docker Compose integration` | Added `backend/src/worker/reconciliation.worker.ts`, reconciliation env validation + unit tests (`env.validation.ts`/`env.validation.spec.ts`), `app.module.spec.ts` acyclic DI verification, `reconciliation-worker` service in `docker-compose.yml` (reusing existing `redis:7-alpine`), and `.env.example` documentation. Verified `docker compose config --quiet`, `env.validation.spec.ts` (13/13), `app.module.spec.ts` (1/1), and `npm run build` (`dist/worker/reconciliation.worker.js` + `dist/worker/notifications.worker.js`). |
+| **E2E (PostgreSQL + Live Redis)** | `9c54af6` | `test(reconciliation): add PostgreSQL 17 and live Redis 7 Streams E2E tests for reconciliation broker evolution` | Added `backend/test/reconciliation-broker.e2e-spec.ts` (6 tests: 3 PostgreSQL transactional outbox/relay tests + 3 live Redis 7 Streams E2E tests covering full inbound→outbox→Redis→consume→`XACK` loop, duplicate delivery idempotency, real TCP broker outage/recovery, and crash/restart PEL recovery via `XREADGROUP ... 0` & `XAUTOCLAIM`). Executed with `REQUIRE_LIVE_REDIS=true` against live PostgreSQL 17 and Redis 7 → **6/6 passed**. |
+
+### 4.2 Executed Verification Results (Phase 2 Broker Evolution)
+
+Executed on Windows host against live Docker PostgreSQL 17 (`paylink-db-1`, port `5433`) and live Docker Redis 7 (`paylink-redis-1`, `redis:7-alpine --appendonly yes`, port `6379`):
+
+| Check | Command | Actual Result |
+| :--- | :--- | :--- |
+| Schema validation | `npm run db:validate` | **PASSED** (`prisma/schema.prisma` valid; 0 schema/migration changes) |
+| Typecheck | `npm run typecheck` | **PASSED** (0 errors) |
+| Lint | `npm run lint` | **PASSED** (0 errors, 0 warnings across `src/**/*.ts` & `test/**/*.ts`) |
+| Build | `npm run build` | **PASSED** (`dist/main.js`, `dist/worker/notifications.worker.js`, `dist/worker/reconciliation.worker.js` built cleanly) |
+| All Unit Tests | `npx vitest run --maxWorkers=4 --testTimeout=20000` | **PASSED** — **69/69 files, 348/348 tests** (including `app.module.spec.ts` acyclic DI check, `redis-streams.client.spec.ts`, `redis-streams-reconciliation.broker.spec.ts`, `reconciliation-outbox-relay.service.spec.ts`, and all Notifications tests) |
+| Broker & Reconciliation Line Coverage | `npx vitest run --coverage --coverage.include="src/common/broker/**/*.ts" --coverage.include="src/modules/wallet-financial/reconciliation/**/*.ts" src/common/broker/ src/modules/wallet-financial/reconciliation/` | **PASSED** — **88.38% lines** (`reconciliation-outbox-relay.service.ts` **100%**, `broker-reconciliation-event.publisher.ts` **100%**, `reconciliation-event.consumer.ts` **83.33%**, `redis-streams.client.ts` **82.32%**, `in-memory-reconciliation.broker.ts` **91.30%**, `reconciliation.service.ts` **89.30%**, `reconciliation.controller.ts` **100%**) |
+| Live PostgreSQL 17 + Redis 7 E2E Suites | `REQUIRE_LIVE_REDIS=true REDIS_URL=redis://127.0.0.1:6379 npx vitest run --config ./vitest.config.e2e.ts --testTimeout=30000 --maxWorkers=2` + `test/notifications.e2e-spec.ts --hookTimeout=30000` | **PASSED** — **44/44 E2E suites, 151/151 tests** (including **6/6** in `test/reconciliation-broker.e2e-spec.ts`, **8/8** in `test/reconciliation.e2e-spec.ts`, and **3/3** in `test/notifications.e2e-spec.ts`) |
+| Docker Compose Integration Smoke Test | `docker compose up -d --build` + live `reconciliation.settlement_file.received` event published to `paylink:reconciliation:events` via `paylink-app-1` → consumed by `paylink-reconciliation-worker-1` | **PASSED** — All 8 containers running (`app`, `db`, `redis`, 3 mock billers healthy; `notification-worker` & `reconciliation-worker` running against shared `redis:7-alpine`); `reconciliation-worker-1` consumed inbound event (`consumed=1`), persisted `settlement_files#35` (`PROCESSED`) & `reconciliation_reports#35`, published outbox `#426` (`reconciliation.report.generated`) & `#427` (`reconciliation.discrepancy.detected`) to Redis and marked both `PUBLISHED`, consumed & `XACK`ed both (`XINFO GROUPS` confirmed `pending=0, lag=0`), and `GET /health/db` returned `{"status":"ok","database":"up"}` |

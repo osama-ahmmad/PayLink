@@ -10,8 +10,21 @@ export type ReconciliationEventType =
   (typeof RECONCILIATION_EVENT_TYPES)[keyof typeof RECONCILIATION_EVENT_TYPES];
 
 /**
+ * Outbound reconciliation domain events persisted in PostgreSQL `outbox_events`
+ * and relayed durably to Redis Streams by `ReconciliationOutboxRelayService`.
+ */
+export const RECONCILIATION_OUTBOX_EVENT_TYPES: ReadonlySet<string> = new Set([
+  RECONCILIATION_EVENT_TYPES.REPORT_GENERATED,
+  RECONCILIATION_EVENT_TYPES.DISCREPANCY_DETECTED,
+]);
+
+export const ALL_RECONCILIATION_EVENT_TYPES: ReadonlySet<string> = new Set(
+  Object.values(RECONCILIATION_EVENT_TYPES),
+);
+
+/**
  * Inbound event contract for asynchronous settlement ingestion under Phase 2
- * event-driven evolution (coordinated with Osama's broker/outbox architecture).
+ * event-driven evolution (Brief §3.4, ADR-002).
  */
 export interface SettlementFileReceivedEvent {
   readonly eventId: string;
@@ -55,15 +68,82 @@ export type ReconciliationOutboundEvent =
   | ReconciliationReportGeneratedEvent
   | ReconciliationDiscrepancyDetectedEvent;
 
+export type ReconciliationEventPayload =
+  | SettlementFileReceivedEvent
+  | ReconciliationOutboundEvent;
+
+export interface ReconciliationBrokerMessage {
+  readonly messageId?: string;
+  readonly eventId: string;
+  readonly outboxEventId?: string;
+  readonly aggregateType: string;
+  readonly aggregateId: string;
+  readonly eventType: ReconciliationEventType;
+  readonly payload: ReconciliationEventPayload;
+  readonly occurredAt: string;
+}
+
+export interface ReconciliationBrokerConsumeOptions {
+  readonly maxMessages?: number;
+  readonly blockMs?: number;
+  readonly claimIdleTimeMs?: number;
+  readonly continueOnError?: boolean;
+  readonly onError?: (
+    message: ReconciliationBrokerMessage,
+    error: unknown,
+  ) => void;
+}
+
+export interface ReconciliationEventPublishMetadata {
+  readonly eventId?: string;
+  readonly outboxEventId?: string;
+  readonly aggregateType?: string;
+  readonly aggregateId?: string;
+  readonly occurredAt?: string;
+}
+
+export interface ReconciliationConsumeResult {
+  readonly eventType: ReconciliationEventType;
+  readonly eventId: string;
+  readonly status: 'PROCESSED' | 'DUPLICATE_IGNORED';
+  readonly reportId?: string;
+  readonly idempotentReplay?: boolean;
+}
+
+export const RECONCILIATION_EVENT_BROKER = Symbol(
+  'RECONCILIATION_EVENT_BROKER',
+);
+
 export const RECONCILIATION_EVENT_PUBLISHER = Symbol(
   'RECONCILIATION_EVENT_PUBLISHER',
 );
 
 /**
- * Outbound broker adapter port. Durable persistence always happens first in
- * PostgreSQL `outbox_events`; external broker adapters (e.g., RabbitMQ / Redis
- * Streams coordinated with Osama in Phase 2) plug in via this DI token.
+ * Hexagonal message broker port for Reconciliation Phase 2 event-driven
+ * evolution (Redis Streams in Docker Compose / production; InMemory in unit tests).
+ */
+export interface ReconciliationEventBroker {
+  readonly name: string;
+  publish(message: ReconciliationBrokerMessage): Promise<string>;
+  consume(
+    handler: (message: ReconciliationBrokerMessage) => Promise<void>,
+    options?: ReconciliationBrokerConsumeOptions,
+  ): Promise<number>;
+  isReady(): Promise<boolean>;
+  close(): Promise<void>;
+}
+
+/**
+ * Outbound & inbound event publisher port for Reconciliation.
+ * Durable persistence happens atomically in PostgreSQL `outbox_events` first;
+ * `BrokerReconciliationEventPublisher` publishes to `RECONCILIATION_EVENT_BROKER`.
  */
 export interface ReconciliationEventPublisher {
-  publish(event: ReconciliationOutboundEvent): Promise<void>;
+  publish(
+    event: ReconciliationOutboundEvent,
+    metadata?: ReconciliationEventPublishMetadata,
+  ): Promise<void>;
+  publishSettlementFileReceived?(
+    event: SettlementFileReceivedEvent,
+  ): Promise<string>;
 }

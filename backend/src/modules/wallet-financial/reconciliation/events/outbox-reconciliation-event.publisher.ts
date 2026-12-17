@@ -5,11 +5,9 @@ import type {
 } from '../interfaces/reconciliation-events.interface.js';
 
 /**
- * Default outbox-backed broker publisher port implementation.
- * Durable domain events are always written atomically to PostgreSQL
- * `outbox_events` inside `ReconciliationService`; once the team wires the
- * Phase 2 message broker (coordinated with Osama), a concrete broker
- * publisher binds to `RECONCILIATION_EVENT_PUBLISHER`.
+ * Legacy no-op/outbox-only publisher kept for backward compatibility in isolated
+ * unit tests. Production and Docker Compose wire `BrokerReconciliationEventPublisher`
+ * backed by `RedisStreamsReconciliationBroker` via `RECONCILIATION_EVENT_PUBLISHER`.
  */
 @Injectable()
 export class OutboxOnlyReconciliationEventPublisher

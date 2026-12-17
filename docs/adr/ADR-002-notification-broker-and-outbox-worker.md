@@ -1,9 +1,9 @@
-# ADR-002: Inter-Module Communication, Transactional Outbox, and Notification Broker Selection
+# ADR-002: Inter-Module Communication, Transactional Outbox, and Redis Streams Broker Evolution (Notifications & Reconciliation)
 
-**Status:** Accepted  
-**Date:** 2026-12-13  
-**Author:** Osama (`NotificationsModule` & `Payment Processing` Owner)  
-**Related Requirements:** `FR-22`, `FR-23`, `BR-NOT-01`, `NFR-RESI-01`, `NFR-CORR-01`, Hard Case #5, Brief Phase 2 (Architecture Evolution & ADRs)
+**Status:** Accepted (Extended for Reconciliation Phase 2 Evolution)
+**Date:** 2026-12-13 (Updated 2026-12-17)
+**Authors:** Osama (`NotificationsModule` & `Payment Processing` Owner), Shimaa (Reconciliation Broker Evolution)
+**Related Requirements:** `FR-22`, `FR-23`, `FR-26`, `BR-NOT-01`, `NFR-RESI-01`, `NFR-CORR-01`, `NFR-MOD-01`, `RISK-06`, Hard Case #5, Hard Case #7, Brief Phase 2 (Architecture Evolution & ADRs)
 
 ---
 
@@ -70,8 +70,39 @@ Adopt **Option A: PostgreSQL Transactional Outbox + Redis Streams (`redis:7-alpi
 
 ---
 
+## 3.1 Phase 2 Extension: Reconciliation Broker & Standalone Worker (`2026-12-17`)
+
+To complete the Brief §3.4 requirement (*"evolving Notifications and Reconciliation to an event-driven / service-based style in Phase 2"*) without duplicating Redis infrastructure or coupling `ReconciliationModule` to notification business logic, PayLink extends Option A to `ReconciliationModule` through a shared, domain-agnostic transport layer:
+
+### Shared Transport Abstraction (Zero Domain Coupling)
+- Extracted `backend/src/common/broker/redis-streams.client.ts` (`RedisStreamsClient`), encapsulating RESP2/TCP Redis Streams primitives (`PING`, `AUTH`, `XADD`, `XGROUP CREATE ... MKSTREAM`, `XREADGROUP`, `XAUTOCLAIM`, `XACK`) with zero imports from either `NotificationsModule` or `ReconciliationModule`.
+- Both `RedisStreamsNotificationBroker` and `RedisStreamsReconciliationBroker` wrap `RedisStreamsClient` as thin domain-specific adapters.
+
+### Stream, Consumer Group & Outbox Isolation
+| Concern | Notifications | Reconciliation |
+| :--- | :--- | :--- |
+| **Redis Instance** | Shared `redis:7-alpine` (`--appendonly yes`) | Shared `redis:7-alpine` (`--appendonly yes`) |
+| **Redis Stream** | `paylink:notifications:events` | `paylink:reconciliation:events` |
+| **Consumer Group** | `paylink-notification-workers` | `paylink-reconciliation-workers` |
+| **Outbox Event Filter** | `ALL_NOTIFICATION_EVENT_TYPES` | `RECONCILIATION_OUTBOX_EVENT_TYPES` (`reconciliation.report.generated`, `reconciliation.discrepancy.detected`) |
+| **Standalone Worker** | `notification-worker` (`dist/worker/notifications.worker.js`) | `reconciliation-worker` (`dist/worker/reconciliation.worker.js`) |
+
+### Reconciliation Event Contracts & Guarantees
+- **Inbound event:** `reconciliation.settlement_file.received` (triggers asynchronous ingestion via `ReconciliationEventConsumer` → `ReconciliationService.ingestAndReconcile`).
+- **Outbound events (transactional outbox):** `reconciliation.report.generated`, `reconciliation.discrepancy.detected`.
+- **Strict Transactional Outbox:** `ReconciliationService.ingestAndReconcile` commits `settlement_files`, `reconciliation_reports`, `reconciliation_entries`, `audit_logs`, and `outbox_events (status = PENDING)` in one PostgreSQL ACID transaction and does not dual-publish directly to Redis on the HTTP path. `ReconciliationOutboxRelayService` is the sole authoritative outbox publisher and marks `outbox_events.status = PUBLISHED` **only after** Redis `XADD` succeeds.
+- **Publish Retry & Failure Handling:** On broker failure, `outbox_events` stays `PENDING`, increments `retryCount`, and schedules exponential backoff (`RECONCILIATION_PUBLISH_RETRY_BASE_DELAY_MS * 2^(retry-1)`) up to `RECONCILIATION_MAX_PUBLISH_RETRIES` (default `5`) before transitioning to `FAILED`.
+- **Safe Acknowledgement & Worker Restart Recovery:** `XACK` is sent only after `ReconciliationEventConsumer.handleBrokerMessage` resolves. Transient consumer failures leave the message unacknowledged in Redis's Pending Entries List (PEL) up to `RECONCILIATION_MAX_CONSUME_RETRIES` (default `3`, 4 total attempts) before dead-lettering/logging and acknowledging poison messages; non-retryable validation/domain errors (`400`/`404`/`409`) are logged and safely acknowledged immediately. On worker restart, pending PEL entries are reclaimed via `XREADGROUP ... 0` (same consumer name) and `XAUTOCLAIM` after `RECONCILIATION_CLAIM_IDLE_MS` (default `30000` ms) for replacement consumers.
+- **Duplicate Event Protection:** Inbound settlement files are deduplicated both in-process by `eventId` and durably in PostgreSQL via unique `settlement_files.file_checksum` (`idempotentReplay: true`); outbound report/discrepancy events are deduplicated by `outboxEventId` / `eventId`.
+
+### Trade-Offs Recorded
+- **Single Shared Redis Instance vs. Separate Redis per Domain:** Reusing the single AOF-enabled `redis:7-alpine` container with isolated stream keys and consumer groups keeps Docker Compose lightweight and satisfies operational simplicity, at the cost of shared Redis memory/IO budget (acceptable for PayLink's scope; separable later by setting distinct broker URLs).
+- **In-Process Consumer Retry Counter & Dead-Letter Logging vs. Separate DLQ Table/Stream:** Avoiding schema changes keeps zero migration churn and preserves full compatibility with existing database contract tests; cross-restart crash recovery is guaranteed by Redis PEL (`XREADGROUP ... 0` + `XAUTOCLAIM`) and durable PostgreSQL `file_checksum` idempotency, while persistent dead-letter storage in a dedicated Redis DLQ stream or DB table remains a straightforward future enhancement.
+
+---
+
 ## 4. Consequences & Quality Attribute Impact
 
-- **Availability / Resilience (`NFR-RESI-01`):** External SMS/Push/Email outages are 100% isolated from the synchronous payment HTTP request path and PostgreSQL transaction.
-- **Correctness (`NFR-CORR-01`):** Transactional outbox guarantees zero lost events when a payment commits and zero phantom notifications when a payment rolls back. Idempotency on `(outboxEventId, channel)` guarantees duplicate broker delivery never produces duplicate notifications.
-- **Modifiability (`NFR-MOD-01`):** Adding a new notification channel or replacing Redis Streams with RabbitMQ requires implementing only `NotificationAdapter` or `NotificationEventBroker` with zero changes to `PaymentsModule` or `LedgerModule`.
+- **Availability / Resilience (`NFR-RESI-01`):** External SMS/Push/Email outages and Redis broker outages are 100% isolated from synchronous payment and reconciliation HTTP transactions.
+- **Correctness (`NFR-CORR-01`):** Transactional outbox guarantees zero lost events when a payment or reconciliation report commits and zero phantom events on rollback. Idempotency on `(outboxEventId, channel)` for Notifications and `settlement_files.file_checksum` / `eventId` / `outboxEventId` for Reconciliation guarantees duplicate broker delivery never causes duplicate side effects.
+- **Modifiability (`NFR-MOD-01`):** Replacing Redis Streams with RabbitMQ/Kafka requires implementing only `NotificationEventBroker` or `ReconciliationEventBroker` with zero changes to `PaymentsModule`, `LedgerModule`, or `ReconciliationService` domain matching logic.

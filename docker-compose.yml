@@ -25,6 +25,8 @@ services:
       REDIS_URL: redis://redis:6379
       NOTIFICATION_MAX_RETRIES: ${NOTIFICATION_MAX_RETRIES:-3}
       NOTIFICATION_RETRY_BASE_DELAY_MS: ${NOTIFICATION_RETRY_BASE_DELAY_MS:-1000}
+      RECONCILIATION_STREAM_KEY: ${RECONCILIATION_STREAM_KEY:-paylink:reconciliation:events}
+      RECONCILIATION_CONSUMER_GROUP: ${RECONCILIATION_CONSUMER_GROUP:-paylink-reconciliation-workers}
 
     depends_on:
       db:
@@ -229,6 +231,39 @@ services:
       NOTIFICATION_MAX_RETRIES: ${NOTIFICATION_MAX_RETRIES:-3}
       NOTIFICATION_RETRY_BASE_DELAY_MS: ${NOTIFICATION_RETRY_BASE_DELAY_MS:-1000}
       NOTIFICATION_WORKER_POLL_INTERVAL_MS: ${NOTIFICATION_WORKER_POLL_INTERVAL_MS:-1000}
+
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+    networks:
+      - paylink-network
+
+
+  # Standalone Reconciliation Outbox Relay & Broker Consumer Worker (ADR-002)
+  reconciliation-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+
+    restart: unless-stopped
+
+    command: ["node", "dist/worker/reconciliation.worker.js"]
+
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-paylink_user}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-paylink}?schema=public
+      REDIS_URL: redis://redis:6379
+      RECONCILIATION_STREAM_KEY: ${RECONCILIATION_STREAM_KEY:-paylink:reconciliation:events}
+      RECONCILIATION_CONSUMER_GROUP: ${RECONCILIATION_CONSUMER_GROUP:-paylink-reconciliation-workers}
+      RECONCILIATION_CONSUMER_NAME: ${RECONCILIATION_CONSUMER_NAME:-reconciliation-worker-1}
+      RECONCILIATION_MAX_PUBLISH_RETRIES: ${RECONCILIATION_MAX_PUBLISH_RETRIES:-5}
+      RECONCILIATION_PUBLISH_RETRY_BASE_DELAY_MS: ${RECONCILIATION_PUBLISH_RETRY_BASE_DELAY_MS:-1000}
+      RECONCILIATION_MAX_CONSUME_RETRIES: ${RECONCILIATION_MAX_CONSUME_RETRIES:-3}
+      RECONCILIATION_CLAIM_IDLE_MS: ${RECONCILIATION_CLAIM_IDLE_MS:-30000}
+      RECONCILIATION_WORKER_POLL_INTERVAL_MS: ${RECONCILIATION_WORKER_POLL_INTERVAL_MS:-1000}
 
     depends_on:
       db:

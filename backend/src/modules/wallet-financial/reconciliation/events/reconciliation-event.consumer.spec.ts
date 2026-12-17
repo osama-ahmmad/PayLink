@@ -90,4 +90,54 @@ describe('ReconciliationEventConsumer & OutboxOnlyReconciliationEventPublisher',
       }),
     ).resolves.toBeUndefined();
   });
+
+  it('handles outbound report.generated and discrepancy.detected events idempotently via handleBrokerMessage', async () => {
+    const consumer = new ReconciliationEventConsumer({
+      ingestAndReconcile: vi.fn(),
+    } as unknown as ReconciliationService);
+
+    const discrepancyMsg = {
+      eventId: 'outbox-501',
+      outboxEventId: '501',
+      aggregateType: 'ReconciliationReport',
+      aggregateId: '99',
+      eventType: RECONCILIATION_EVENT_TYPES.DISCREPANCY_DETECTED,
+      occurredAt: '2026-12-17T02:00:00.000Z',
+      payload: {
+        eventType: RECONCILIATION_EVENT_TYPES.DISCREPANCY_DETECTED,
+        reportId: '99',
+        billerId: '10',
+        billerCode: 'ELECTROCO',
+        reportDate: '2026-12-17',
+        discrepancyRecords: 2,
+        criticalDiscrepancyCount: 1,
+        amountMismatchCount: 1,
+        missingInBillerCount: 0,
+      },
+    } as const;
+
+    const first = await consumer.handleBrokerMessage(discrepancyMsg);
+    expect(first).toMatchObject({
+      status: 'PROCESSED',
+      reportId: '99',
+      eventId: '501',
+    });
+
+    const duplicate = await consumer.handleBrokerMessage(discrepancyMsg);
+    expect(duplicate).toMatchObject({
+      status: 'DUPLICATE_IGNORED',
+      reportId: '99',
+      eventId: '501',
+    });
+
+    await expect(
+      consumer.handleBrokerMessage({
+        ...discrepancyMsg,
+        eventType: 'unsupported.event' as never,
+      }),
+    ).rejects.toMatchObject({
+      code: DomainErrorCode.VALIDATION_ERROR,
+      status: HttpStatus.BAD_REQUEST,
+    });
+  });
 });
