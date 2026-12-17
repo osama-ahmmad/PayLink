@@ -1,7 +1,7 @@
 # PayLink — API Endpoint Inventory (Implemented vs. Planned)
 
 **Document date:** 2026-12-17
-**Branch:** `feat/openapi-swagger`
+**Branch:** `main` (`docs/phase2-architecture-deliverables` audit; exact parity with `docs/openapi.json`)
 **Base URL (local default):** `http://localhost:3000` (`PORT` defaults to `3000` in `backend/src/config/env.validation.ts`).
 **API Prefix & Envelopes (`backend/src/app.setup.ts`):** All business controllers automatically mount under `/api/v1` with standard `{ success: true, data, meta? }` and `{ success: false, error: { code, message, details? }, timestamp, path }` envelopes (see `docs/backend/API_STANDARDS.md`). The two existing infrastructure routes (`GET /`, `GET /health/db`) are excluded from `/api/v1` to preserve backward compatibility and Docker healthchecks.
 **Interactive OpenAPI / Swagger Documentation:**
@@ -108,7 +108,7 @@ All routes below mount under `/api/v1`, return the standard `{ success: true, da
 > [!NOTE]
 > - **KYC Reviewer Role (`DEC-11`):** `PATCH /api/v1/kyc-submissions/:id/review` enforces `ADMIN` per the approved database design (`APR-09` / Agreement §5.6 / `kyc_submissions_reviewer_rule_chk`). Reconciliation with `FR-02` / `ASM-06` (which mention Support or Admin) remains tracked in `DEC-11`.
 > - **KYC Document Storage (`ASM-06` / `AMB-05`):** Per `ASM-06`, KYC submission stores validated document metadata (`documentType`, `documentReference`); binary file upload storage is not defined in the current requirements.
-> - **Audit Bridge (`FR-25`):** All privileged Identity & Administration writes invoke `AuditService.record(input, tx)` inside their ACID transaction. Because `modules/supporting/audit/` is unowned and still throws `NotImplementedException`, the Identity audit bridge logs a warning on `NotImplementedException` while re-throwing any real error; full DB audit persistence activates automatically once `AuditService.record` is implemented.
+> - **Audit Persistence (`FR-25`, `NFR-AUD-01`):** All privileged Identity & Administration writes delegate directly to `AuditService.record(input, tx)` inside their PostgreSQL ACID transaction (`IdentityAuditBridge`), committing immutable `audit_logs` protected by `trg_audit_logs_immutable`.
 
 ### 1.4 Group 3 — Wallet & Financial Management (14 Routes — Owner: Mohammed)
 
@@ -150,9 +150,9 @@ All routes below mount under `/api/v1`, return the standard `{ success: true, da
 | `bill-inquiries` | `GET /api/v1/bill-inquiries/:id` | Bearer (owner or `SUPPORT`/`ADMIN`) | `:id` (`ParseBigIntPipe`) | `200 OK` | `400`, `401`, `403`, `404` | `FR-08`, `APR-07`, `UC-12` |
 
 > [!NOTE]
-> - **Audit Bridge (`FR-25`):** All privileged Biller Management writes invoke `AuditService.record(input, tx)` inside their ACID transaction via `recordBillerAudit`. Until unowned `AuditService.record` is implemented, `NotImplementedException` is logged while any real error rolls back the transaction.
-> - **Fee Preview Bridge (`FR-08`):** `BillInquiriesService.inquireBill` delegates fee calculation to Mohammed's `FeesService.calculateFeeBreakdown`. Until Group 3 `FeesModule` is merged, `NotImplementedException` is logged with a `0.00` placeholder fee tagged `feePreviewSource: 'PENDING_FEES_MODULE'` inside `inquiryData`; real fees activate automatically once `FeesService` is implemented.
-> - **External Providers (`FR-15`):** Concrete adapters for `ElectroCo` (`REST_SYNC`), `AquaCo` (`SOAP_XML`), `TopUpNet` (`REST_ASYNC`), and `NetCo` (`BATCH_CSV`) support HTTP/protocol transport via configured endpoints/env vars and explicit `mode: 'MOCK'` deterministic test doubles. Live external sandbox connectivity has not been verified because no external biller sandbox credentials/servers are provisioned in this repository.
+> - **Audit Persistence (`FR-25`):** All privileged Biller Management writes invoke `AuditService.record(input, tx)` inside their ACID transaction, persisting immutable `audit_logs` rows.
+> - **Live Fee & Promotion Preview (`FR-08`, `FR-16`):** `BillInquiriesService.inquireBill` calls `FeesService.calculateFeeBreakdown` (which evaluates `PromotionsService.findActivePromotionForBiller`) to compute exact decimal service fees and total due.
+> - **External Providers (`FR-15`, `NFR-MOD-01`):** Concrete adapters for `ElectroCo` (`REST_SYNC` API v2 with renamed fields, exact `BigInt` EGP ↔ integer piaster conversion, and HMAC-SHA256 request signing), `AquaCo` (`SOAP_XML`), `TopUpNet` (`REST_ASYNC` + HMAC-SHA256 webhooks), and `NetCo` (`BATCH_CSV`) run against containerized mock servers (`mock-electroco`, `mock-aquaco`, `mock-topupnet` in `docker-compose.yml`) and also support explicit `mode: 'MOCK'` test doubles.
 > - **Bill Inquiry `expiresAt` Default:** Because `bill_inquiries.expires_at` is `NOT NULL` in the applied foundation migration, inquiries default to `BILL_INQUIRY_TTL_SECONDS` (`900`s) when the external adapter does not provide an explicit expiry timestamp.
 
 ### 1.6 Group 4 — Payments & Transaction Processing (19 Routes — Owner: Osama)
@@ -182,8 +182,8 @@ All routes below mount under `/api/v1`, return the standard `{ success: true, da
 | `disputes` | `PATCH /api/v1/disputes/:id/reject` | Bearer (`SUPPORT`, `ADMIN`) | `:id`, `ResolveDisputeTicketDto` | `200 OK` | `400`, `401`, `403`, `404`, `409` | `FR-27`, `UC-06` Alt 4a, `APR-04`, `DEC-11` |
 
 > [!NOTE]
-> - **Cross-Module Integration Ports:** Payment Processing consumes Group 2 (`PAYMENT_BILLER_GATEWAY` / `PAYMENT_BILLER_ADAPTERS`) and Group 3 (`PAYMENT_FINANCIAL_GATEWAY`) through hexagonal ports without direct writes to Biller, Wallet, or Ledger tables. Live execution of financial postings (`holdFunds`, `settleHold`, `releaseHold`, `postCompletedPaymentRefund`) and concrete biller protocol adapters activates automatically once Group 2 (Ahmed) and Group 3 (Mohammed) bind their implementations.
-> - **Callback Signing (`OQ-03`):** `POST /api/v1/payments/callbacks/:billerCode` validates authenticity via `PAYMENT_CALLBACK_SIGNATURE_VERIFIER` honoring `signatureValid` without inventing provider-specific signing headers or hash algorithms.
+> - **Wired Cross-Module Integration Ports:** Payment Processing consumes Group 2 (`DefaultPaymentBillerGateway` → `BillersService`, `BillInquiriesService`, `BillerAdapterFactory`) and Group 3 (`DefaultPaymentFinancialGateway` → `LedgerService`) through hexagonal ports, and invokes `FraudService.evaluatePaymentEligibility` atomically inside the wallet-locked transaction (`ADR-001`, `ADR-003`). `RefundsService` and `DisputesService` resolve customer SMS phone numbers via `UsersService.findById()` (DEF-13).
+> - **Callback Signing (`FR-14`, `BR-BIL-04`):** `POST /api/v1/payments/callbacks/:billerCode` enforces server-side canonical JSON HMAC-SHA256 verification via `DefaultPaymentCallbackSignatureVerifier` (`X-Biller-Signature` header using `BILLER_CALLBACK_SECRET_<CODE>` / `BILLER_CALLBACK_SECRET`) with constant-time comparison and deduplicates callbacks by `externalEventId`.
 
 ### 1.7 Supporting — AuditModule (3 Routes — Owner: Shimaa)
 
@@ -199,9 +199,9 @@ All routes below mount under `/api/v1`, are strictly read-only (immutable append
 > - **RBAC Scope (`UC-12` vs Admin Query):** Global paginated audit log search (`GET /api/v1/audit-logs`) and direct ID lookup (`GET /api/v1/audit-logs/:id`) require `ADMIN`, while entity-scoped trail inspection (`GET /api/v1/audit-logs/entities/:entityType/:entityId`) permits `ADMIN` and `SUPPORT` per `UC-12`. `CUSTOMER` and `AGENT` receive `403 Forbidden` on all audit endpoints.
 > - **Identity Audit Bridge (`FR-25`):** `IdentityAuditBridge` (`backend/src/modules/identity-administration/common/safe-audit.util.ts`) now delegates directly to `AuditService.record(input, tx)` without swallowing errors, guaranteeing transactional atomicity on Identity mutations.
 
-### 1.8 Supporting — ReconciliationModule (6 Routes — Owner: Ahmed)
+### 1.8 Supporting — ReconciliationModule (6 Routes + Redis Streams Worker — Owner: Ahmed / Broker Evolution: Shimaa)
 
-All routes below mount under `/api/v1/reconciliation`, require Bearer authentication with `SUPPORT` or `ADMIN` role (`401` unauthenticated, `403` `CUSTOMER`/`AGENT`), return the standard `{ success: true, data, meta? }` envelope, serialize `BigInt` IDs and `DECIMAL(18, 2)` EGP amounts as exact strings, and persist `SettlementFile`, `ReconciliationReport`, `ReconciliationEntry`, `AuditLog`, and `OutboxEvent` records atomically. Covered by unit tests (`backend/src/modules/wallet-financial/reconciliation/**/*.spec.ts`, 91.44% line coverage) and PostgreSQL 17 integration/E2E tests (`backend/test/reconciliation.e2e-spec.ts`).
+All routes below mount under `/api/v1/reconciliation`, require Bearer authentication with `SUPPORT` or `ADMIN` role (`401` unauthenticated, `403` `CUSTOMER`/`AGENT`), return the standard `{ success: true, data, meta? }` envelope, serialize `BigInt` IDs and `DECIMAL(18, 2)` EGP amounts as exact strings, and persist `SettlementFile`, `ReconciliationReport`, `ReconciliationEntry`, `AuditLog`, and `OutboxEvent` (`PENDING`) records atomically. Asynchronous settlement ingestion (`reconciliation.settlement_file.received`) and outbound event relay (`reconciliation.report.generated`, `reconciliation.discrepancy.detected`) run through Redis Streams (`paylink:reconciliation:events`) and the standalone `reconciliation-worker` (`dist/worker/reconciliation.worker.js`, `ADR-002`). Covered by unit tests (`backend/src/modules/wallet-financial/reconciliation/**/*.spec.ts`, 88.38% combined broker+reconciliation coverage) and PostgreSQL 17 + Redis 7 E2E tests (`backend/test/reconciliation.e2e-spec.ts`, `backend/test/reconciliation-broker.e2e-spec.ts`).
 
 | Module | Method & Route | Auth / Roles | Request DTO / Params | Success Status | Key Error Statuses | Requirements |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -230,8 +230,10 @@ None. No unfinished or placeholder routes are exposed.
 
 ---
 
-## 3. Non-HTTP Internal Modules & OpenAPI Documentation Notes
+## 3. Non-HTTP Internal Modules, Standalone Workers & OpenAPI Documentation Notes
 
-- **`FraudModule` (`backend/src/modules/supporting/fraud/`):** Implemented as an internal synchronous Chain of Responsibility (`AccountStatus` → `SinglePaymentLimit` → `RollingDailyLimit` → `VelocityLimit`) invoked atomically inside `POST /api/v1/payments`. Intentionally exposes no standalone HTTP endpoints.
-- **`NotificationsModule` (`backend/src/modules/supporting/notifications/`):** Implemented via transactional outbox + Redis Streams message broker + standalone worker (`dist/worker/notifications.worker.js`, `ADR-002`). Internal worker/relay methods are intentionally not documented as HTTP routes in OpenAPI.
+- **Exact OpenAPI Parity Summary (`docs/openapi.json`):** `2` infrastructure + `19` Identity & Admin + `12` Biller Management + `14` Wallet/Ledger/Fees + `6` Reconciliation + `19` Payment Processing + `3` Audit Logs + `3` Promotions = **78 HTTP operations across 65 paths and 17 controllers (104 component schemas)**.
+- **`FraudModule` (`backend/src/modules/supporting/fraud/`):** Implemented as an internal synchronous Chain of Responsibility (`AccountStatus` → `SinglePaymentLimit` → `RollingDailyLimit` → `VelocityLimit`) invoked atomically inside `POST /api/v1/payments`. Intentionally exposes **0 HTTP endpoints**.
+- **`NotificationsModule` (`backend/src/modules/supporting/notifications/`):** Implemented via transactional outbox + Redis Streams (`paylink:notifications:events`) + standalone `notification-worker` (`dist/worker/notifications.worker.js`, `ADR-002`). Intentionally exposes **0 HTTP endpoints** in OpenAPI.
+- **`ReconciliationModule` Worker (`dist/worker/reconciliation.worker.js`):** Supplements the 6 HTTP endpoints above with asynchronous Redis Streams consumption (`paylink:reconciliation:events`) and transactional outbox relay (`ADR-002`); internal worker methods are intentionally not documented as HTTP routes.
 - **OpenAPI Snapshot Regeneration:** Run `cd backend && npm run docs:openapi` to rebuild `backend/` and regenerate `docs/openapi.json` deterministically from the live NestJS Swagger document. Verified by `backend/src/common/swagger/swagger.config.spec.ts` and `backend/test/openapi.e2e-spec.ts`.
