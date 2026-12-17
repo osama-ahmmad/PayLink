@@ -28,17 +28,32 @@ import {
   validateInquiryResult,
   validatePaymentOutcome,
 } from './biller-adapter.helpers.js';
+import {
+  buildElectroCoCanonicalString,
+  computeElectroCoSignature,
+  egpToPositivePiasters,
+  ELECTROCO_SIGNATURE_HEADER,
+  ELECTROCO_TIMESTAMP_HEADER,
+  extractElectroCoRejectionReason,
+  mapElectroCoPaymentStatus,
+  piastersToEgp,
+} from './electroco-v2.util.js';
 
 const PROVIDER_NAME = 'ElectroCo';
 const BASE_URL_ENV = 'ELECTROCO_BASE_URL';
 const API_KEY_ENV = 'ELECTROCO_API_KEY';
+const SIGNING_SECRET_ENV = 'ELECTROCO_SIGNING_SECRET';
 
 /**
- * ElectroCo external biller adapter — REST/JSON synchronous protocol
- * (FR-08, FR-13, FR-15, US-11, BR-BIL-01, NFR-RESI-01, class_diagram.md).
+ * ElectroCo external biller adapter — REST/JSON synchronous protocol (API v2)
+ * (FR-08, FR-13, FR-15, US-11, BR-BIL-01, BR-FIN-01, NFR-MOD-01, NFR-NUM-01, NFR-RESI-01).
  *
  * - Enforces hard 10-second timeout (`BR-BIL-01`).
- * - Reads endpoint URL and optional API key from biller config / environment variables.
+ * - Translates internal PayLink EGP decimal strings <-> ElectroCo v2 integer piasters
+ *   via exact BigInt math (`electroco-v2.util.ts`, zero IEEE 754 floating-point math).
+ * - Maps ElectroCo v2 renamed request/response fields strictly inside the adapter boundary.
+ * - Signs every live v2 HTTP request with HMAC-SHA256 (`X-ElectroCo-Timestamp` +
+ *   `X-ElectroCo-Signature`) using `ELECTROCO_SIGNING_SECRET` (never logged).
  * - Uses explicit `mode: 'MOCK'` test-double behavior when no live sandbox is configured.
  */
 @Injectable()
@@ -72,20 +87,28 @@ export class ElectroCoAdapter implements BillerAdapter {
       );
     }
 
-    const baseUrl = this.requireBaseUrl(context);
-    const timeoutMs = resolveTimeoutMs(context?.endpointConfig);
-    const url = `${baseUrl}/bills/inquire?accountRef=${encodeURIComponent(accountReference)}`;
+    const { baseUrl, signingSecret, timeoutMs } =
+      this.resolveLiveRequestContext(context);
+    const url = `${baseUrl}/v2/bills/inquire?meter_number=${encodeURIComponent(accountReference)}`;
 
     const response = await sendRequestWithTimeout(
       this.transport,
       url,
       {
         method: 'GET',
-        headers: this.buildHeaders(),
+        headers: this.buildSignedHeaders('GET', url, '', signingSecret),
       },
       timeoutMs,
       PROVIDER_NAME,
     );
+
+    if (response.status === 401 || response.status === 403) {
+      throw new BillerIntegrationException(
+        BillerIntegrationErrorCode.BILLER_UNAVAILABLE,
+        `${PROVIDER_NAME} rejected request signature or authentication (HTTP ${response.status})`,
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
 
     if (response.status >= 400 && response.status < 500) {
       throw new BillerIntegrationException(
@@ -106,11 +129,11 @@ export class ElectroCoAdapter implements BillerAdapter {
     const body = await parseJsonResponseObject(response, PROVIDER_NAME);
     return validateInquiryResult(
       {
-        billReference: body.billReference ?? accountReference,
-        outstandingAmount:
-          body.outstandingAmount !== undefined
-            ? String(body.outstandingAmount)
-            : undefined,
+        billReference: body.meter_number ?? accountReference,
+        outstandingAmount: piastersToEgp(
+          body.amount_due_piasters,
+          PROVIDER_NAME,
+        ),
         rawData: body,
       },
       PROVIDER_NAME,
@@ -130,9 +153,18 @@ export class ElectroCoAdapter implements BillerAdapter {
       );
     }
 
-    const baseUrl = this.requireBaseUrl(context);
-    const timeoutMs = resolveTimeoutMs(context?.endpointConfig);
-    const url = `${baseUrl}/payments`;
+    const { baseUrl, signingSecret, timeoutMs } =
+      this.resolveLiveRequestContext(context);
+    const amountPiasters = egpToPositivePiasters(
+      request.billAmount,
+      PROVIDER_NAME,
+    );
+    const url = `${baseUrl}/v2/payments`;
+    const rawBody = JSON.stringify({
+      merchant_tx_id: request.paymentReference,
+      meter_number: request.billReference,
+      amount_piasters: amountPiasters,
+    });
 
     try {
       const response = await sendRequestWithTimeout(
@@ -141,14 +173,10 @@ export class ElectroCoAdapter implements BillerAdapter {
         {
           method: 'POST',
           headers: {
-            ...this.buildHeaders(),
+            ...this.buildSignedHeaders('POST', url, rawBody, signingSecret),
             'Idempotency-Key': request.idempotencyKey,
           },
-          body: JSON.stringify({
-            paymentReference: request.paymentReference,
-            billReference: request.billReference,
-            billAmount: request.billAmount,
-          }),
+          body: rawBody,
         },
         timeoutMs,
         PROVIDER_NAME,
@@ -162,25 +190,26 @@ export class ElectroCoAdapter implements BillerAdapter {
       }
 
       if (response.status >= 400 && response.status < 500) {
+        const reason = await extractElectroCoRejectionReason(
+          response,
+          `${PROVIDER_NAME} rejected payment (HTTP ${response.status})`,
+        );
         return {
           outcome: 'REJECTED',
-          reason: `${PROVIDER_NAME} rejected payment (HTTP ${response.status})`,
+          reason,
         };
       }
 
       const body = await parseJsonResponseObject(response, PROVIDER_NAME);
-      const rawStatus =
-        typeof body.status === 'string' ? body.status.toUpperCase() : 'PAID';
-      const outcome = rawStatus === 'PAID' || rawStatus === 'CONFIRMED_PAID'
-        ? 'PAID'
-        : rawStatus === 'REJECTED' || rawStatus === 'FAILED'
-          ? 'REJECTED'
-          : body.outcome;
+      const outcome = mapElectroCoPaymentStatus(
+        body.payment_status,
+        body.outcome,
+      );
 
       return validatePaymentOutcome(
         outcome,
-        body.externalTransactionReference ?? body.transactionReference,
-        body.reason,
+        body.provider_tx_id,
+        body.failure_reason,
         PROVIDER_NAME,
       );
     } catch (error) {
@@ -200,9 +229,9 @@ export class ElectroCoAdapter implements BillerAdapter {
       return runMockPayment(PROVIDER_NAME, 'PAID', paymentReference, context);
     }
 
-    const baseUrl = this.requireBaseUrl(context);
-    const timeoutMs = resolveTimeoutMs(context?.endpointConfig);
-    const url = `${baseUrl}/payments/${encodeURIComponent(paymentReference)}`;
+    const { baseUrl, signingSecret, timeoutMs } =
+      this.resolveLiveRequestContext(context);
+    const url = `${baseUrl}/v2/payments/${encodeURIComponent(paymentReference)}`;
 
     try {
       const response = await sendRequestWithTimeout(
@@ -210,7 +239,7 @@ export class ElectroCoAdapter implements BillerAdapter {
         url,
         {
           method: 'GET',
-          headers: this.buildHeaders(),
+          headers: this.buildSignedHeaders('GET', url, '', signingSecret),
         },
         timeoutMs,
         PROVIDER_NAME,
@@ -231,19 +260,12 @@ export class ElectroCoAdapter implements BillerAdapter {
       }
 
       const body = await parseJsonResponseObject(response, PROVIDER_NAME);
-      const rawStatus =
-        typeof body.status === 'string' ? body.status.toUpperCase() : '';
-      const outcome =
-        rawStatus === 'PAID' || rawStatus === 'CONFIRMED_PAID'
-          ? 'PAID'
-          : rawStatus === 'FAILED' || rawStatus === 'REJECTED'
-            ? 'REJECTED'
-            : 'TIMEOUT';
+      const outcome = mapElectroCoPaymentStatus(body.payment_status, 'TIMEOUT');
 
       return validatePaymentOutcome(
         outcome,
-        body.externalTransactionReference ?? body.transactionReference,
-        body.reason,
+        body.provider_tx_id,
+        body.failure_reason,
         PROVIDER_NAME,
       );
     } catch (error) {
@@ -266,16 +288,16 @@ export class ElectroCoAdapter implements BillerAdapter {
       return behavior !== 'REJECT' && behavior !== 'UNAVAILABLE';
     }
 
-    const baseUrl = this.requireBaseUrl(context);
-    const timeoutMs = resolveTimeoutMs(context?.endpointConfig);
-    const url = `${baseUrl}/payments/${encodeURIComponent(paymentReference)}/cancel`;
+    const { baseUrl, signingSecret, timeoutMs } =
+      this.resolveLiveRequestContext(context);
+    const url = `${baseUrl}/v2/payments/${encodeURIComponent(paymentReference)}/cancel`;
 
     const response = await sendRequestWithTimeout(
       this.transport,
       url,
       {
         method: 'POST',
-        headers: this.buildHeaders(),
+        headers: this.buildSignedHeaders('POST', url, '', signingSecret),
       },
       timeoutMs,
       PROVIDER_NAME,
@@ -284,7 +306,11 @@ export class ElectroCoAdapter implements BillerAdapter {
     return response.ok;
   }
 
-  private requireBaseUrl(context?: BillerAdapterRequestContext): string {
+  private resolveLiveRequestContext(context?: BillerAdapterRequestContext): {
+    baseUrl: string;
+    signingSecret: string;
+    timeoutMs: number;
+  } {
     const baseUrl = resolveConfiguredBaseUrl(
       context?.endpointConfig,
       BASE_URL_ENV,
@@ -296,13 +322,43 @@ export class ElectroCoAdapter implements BillerAdapter {
         HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
-    return baseUrl;
+
+    const signingSecret = resolveEnvApiKey(SIGNING_SECRET_ENV);
+    if (!signingSecret) {
+      throw new BillerIntegrationException(
+        BillerIntegrationErrorCode.BILLER_UNAVAILABLE,
+        `${PROVIDER_NAME} request signing secret is not configured`,
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+
+    return {
+      baseUrl,
+      signingSecret,
+      timeoutMs: resolveTimeoutMs(context?.endpointConfig),
+    };
   }
 
-  private buildHeaders(): Record<string, string> {
+  private buildSignedHeaders(
+    method: string,
+    fullUrl: string,
+    rawBody: string,
+    signingSecret: string,
+  ): Record<string, string> {
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const canonical = buildElectroCoCanonicalString(
+      timestamp,
+      method,
+      fullUrl,
+      rawBody,
+    );
+    const signature = computeElectroCoSignature(canonical, signingSecret);
+
     const headers: Record<string, string> = {
       Accept: 'application/json',
       'Content-Type': 'application/json',
+      [ELECTROCO_TIMESTAMP_HEADER]: timestamp,
+      [ELECTROCO_SIGNATURE_HEADER]: signature,
     };
     const apiKey = resolveEnvApiKey(API_KEY_ENV);
     if (apiKey) {

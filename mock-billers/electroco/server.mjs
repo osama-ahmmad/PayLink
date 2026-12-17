@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import {
   areFailureTogglesEnabled,
@@ -9,24 +10,112 @@ import {
   sleep,
 } from '../shared/mock-runtime.mjs';
 
-function resolveElectroCoBalance(accountRef) {
-  const upper = String(accountRef).trim().toUpperCase();
+const SIGNATURE_HEADER = 'x-electroco-signature';
+const TIMESTAMP_HEADER = 'x-electroco-timestamp';
+const HEX_64_PATTERN = /^[0-9a-f]{64}$/i;
+const INTEGER_STRING_PATTERN = /^\d+$/;
+const DEFAULT_MAX_TIMESTAMP_SKEW_SECONDS = 300;
+
+function resolveElectroCoBalancePiasters(meterNumber) {
+  const upper = String(meterNumber).trim().toUpperCase();
   if (upper.startsWith('MTR-ZERO')) {
-    return '0.00';
+    return 0;
+  }
+  if (upper === 'MTR-1999') {
+    return 1999;
   }
   if (upper === 'MTR-00123456') {
-    return '350.00';
+    return 35000;
   }
-  return '350.00';
+  return 35000;
+}
+
+function verifyElectroCoV2Signature({
+  req,
+  url,
+  rawBody,
+  signingSecret,
+  maxSkewSeconds,
+}) {
+  if (!signingSecret) {
+    return {
+      ok: false,
+      reason: 'ElectroCo v2 signing secret is not configured on mock server',
+    };
+  }
+
+  const rawTimestamp = String(req.headers[TIMESTAMP_HEADER] ?? '').trim();
+  const rawSignature = String(req.headers[SIGNATURE_HEADER] ?? '').trim();
+
+  if (!rawTimestamp || !rawSignature) {
+    return {
+      ok: false,
+      reason: 'Missing X-ElectroCo-Timestamp or X-ElectroCo-Signature header',
+    };
+  }
+
+  if (!INTEGER_STRING_PATTERN.test(rawTimestamp)) {
+    return {
+      ok: false,
+      reason: 'Invalid X-ElectroCo-Timestamp format',
+    };
+  }
+
+  const parsedTimestamp = Number(rawTimestamp);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (
+    !Number.isSafeInteger(parsedTimestamp) ||
+    Math.abs(nowSeconds - parsedTimestamp) > maxSkewSeconds
+  ) {
+    return {
+      ok: false,
+      reason: 'Expired or out-of-window X-ElectroCo-Timestamp',
+    };
+  }
+
+  if (!HEX_64_PATTERN.test(rawSignature)) {
+    return {
+      ok: false,
+      reason: 'Malformed X-ElectroCo-Signature digest',
+    };
+  }
+
+  const pathAndQuery = `${url.pathname}${url.search}`;
+  const canonical = `${rawTimestamp}.${String(req.method ?? 'GET').toUpperCase()}.${pathAndQuery}.${rawBody}`;
+  const expectedHex = createHmac('sha256', signingSecret)
+    .update(canonical, 'utf8')
+    .digest('hex');
+
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  const providedBuf = Buffer.from(rawSignature.toLowerCase(), 'hex');
+  if (
+    expectedBuf.length !== providedBuf.length ||
+    !timingSafeEqual(expectedBuf, providedBuf)
+  ) {
+    return {
+      ok: false,
+      reason: 'Invalid X-ElectroCo-Signature',
+    };
+  }
+
+  return { ok: true };
 }
 
 export function createElectroCoMockServer(options = {}) {
   const env = options.env ?? process.env;
   const defaultDelayMs = Number(env.MOCK_DEFAULT_DELAY_MS ?? options.delayMs ?? 0);
+  const signingSecret = String(
+    options.signingSecret ?? env.ELECTROCO_SIGNING_SECRET ?? '',
+  ).trim();
+  const maxSkewSeconds = Number(
+    options.maxTimestampSkewSeconds ??
+      env.ELECTROCO_MAX_TIMESTAMP_SKEW_SECONDS ??
+      DEFAULT_MAX_TIMESTAMP_SKEW_SECONDS,
+  );
 
   return createMockHttpServer({
     serviceName: 'mock-electroco',
-    protocol: 'REST_SYNC',
+    protocol: 'REST_SYNC_V2',
     defaults: { delayMs: defaultDelayMs },
     env,
     async handleRequest({ req, res, url, state }) {
@@ -43,8 +132,8 @@ export function createElectroCoMockServer(options = {}) {
 
       if (mode === 'TRANSIENT_5XX') {
         sendJson(res, state.transientStatus || 503, {
-          error: 'ELECTROCO_TEMPORARY_UNAVAILABLE',
-          message: 'ElectroCo upstream service temporarily unavailable',
+          error_code: 'ELECTROCO_TEMPORARY_UNAVAILABLE',
+          failure_reason: 'ElectroCo upstream service temporarily unavailable',
         });
         return;
       }
@@ -54,35 +143,70 @@ export function createElectroCoMockServer(options = {}) {
         return;
       }
 
-      // GET /bills/inquire?accountRef=<meterNumber>
-      if (req.method === 'GET' && url.pathname === '/bills/inquire') {
-        const accountRef = (url.searchParams.get('accountRef') ?? '').trim();
-        if (!accountRef || mode === 'REJECT' || accountRef.toUpperCase().startsWith('MTR-INVALID')) {
+      if (!url.pathname.startsWith('/v2/')) {
+        sendJson(res, 404, {
+          error_code: 'EC_ENDPOINT_NOT_FOUND',
+          failure_reason: 'ElectroCo API v2 endpoint not found',
+        });
+        return;
+      }
+
+      const rawBody =
+        req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH'
+          ? await readRequestBody(req)
+          : '';
+
+      const verification = verifyElectroCoV2Signature({
+        req,
+        url,
+        rawBody,
+        signingSecret,
+        maxSkewSeconds,
+      });
+      if (!verification.ok) {
+        sendJson(res, 401, {
+          error_code: 'EC_INVALID_SIGNATURE',
+          failure_reason: verification.reason,
+        });
+        return;
+      }
+
+      // GET /v2/bills/inquire?meter_number=<meterNumber>
+      if (req.method === 'GET' && url.pathname === '/v2/bills/inquire') {
+        const meterNumber = (url.searchParams.get('meter_number') ?? '').trim();
+        if (
+          !meterNumber ||
+          mode === 'REJECT' ||
+          meterNumber.toUpperCase().startsWith('MTR-INVALID')
+        ) {
           sendJson(res, 422, {
-            errorCode: state.rejectCode ?? 'EC_METER_NOT_FOUND',
-            reason: state.rejectReason ?? 'Meter number not found or account suspended',
+            error_code: state.rejectCode ?? 'EC_METER_NOT_FOUND',
+            failure_reason:
+              state.rejectReason ?? 'Meter number not found or account suspended',
           });
           return;
         }
 
         sendJson(res, 200, {
-          billReference: accountRef,
-          outstandingAmount: resolveElectroCoBalance(accountRef),
+          meter_number: meterNumber,
+          amount_due_piasters: resolveElectroCoBalancePiasters(meterNumber),
           currency: 'EGP',
-          customerName: 'ElectroCo Subscriber',
-          meterStatus: 'ACTIVE',
+          subscriber_name: 'ElectroCo Subscriber',
+          meter_status: 'ACTIVE',
         });
         return;
       }
 
-      // POST /payments
-      if (req.method === 'POST' && url.pathname === '/payments') {
-        const raw = await readRequestBody(req);
+      // POST /v2/payments
+      if (req.method === 'POST' && url.pathname === '/v2/payments') {
         let body;
         try {
-          body = JSON.parse(raw);
+          body = JSON.parse(rawBody);
         } catch {
-          sendJson(res, 400, { errorCode: 'EC_BAD_REQUEST', reason: 'Malformed JSON body' });
+          sendJson(res, 400, {
+            error_code: 'EC_BAD_REQUEST',
+            failure_reason: 'Malformed JSON body',
+          });
           return;
         }
 
@@ -94,35 +218,43 @@ export function createElectroCoMockServer(options = {}) {
 
         if (mode === 'REJECT') {
           const rejected = {
-            status: 'REJECTED',
-            errorCode: state.rejectCode ?? 'EC_PAYMENT_REFUSED',
-            reason: state.rejectReason ?? 'ElectroCo refused payment for meter account',
+            payment_status: 'REJECTED',
+            error_code: state.rejectCode ?? 'EC_PAYMENT_REFUSED',
+            failure_reason:
+              state.rejectReason ?? 'ElectroCo refused payment for meter account',
           };
           sendJson(res, 422, rejected);
           return;
         }
 
-        const paymentReference = String(body.paymentReference ?? '').trim();
-        const billReference = String(body.billReference ?? '').trim();
-        const billAmount = String(body.billAmount ?? '').trim();
+        const merchantTxId = String(body.merchant_tx_id ?? '').trim();
+        const meterNumber = String(body.meter_number ?? '').trim();
+        const amountPiasters = body.amount_piasters;
 
-        if (!paymentReference || !billReference || !billAmount) {
+        if (
+          !merchantTxId ||
+          !meterNumber ||
+          typeof amountPiasters !== 'number' ||
+          !Number.isSafeInteger(amountPiasters) ||
+          amountPiasters <= 0
+        ) {
           sendJson(res, 400, {
-            errorCode: 'EC_MISSING_FIELD',
-            reason: 'paymentReference, billReference, and billAmount are required',
+            error_code: 'EC_INVALID_FIELD',
+            failure_reason:
+              'merchant_tx_id, meter_number, and positive integer amount_piasters are required',
           });
           return;
         }
 
-        const externalTransactionReference = `EC-TX-${paymentReference}`;
+        const providerTxId = `EC-V2-TX-${merchantTxId}`;
         const record = {
-          status: 'PAID',
-          paymentReference,
-          billReference,
-          billAmount,
-          externalTransactionReference,
+          payment_status: 'PAID',
+          merchant_tx_id: merchantTxId,
+          meter_number: meterNumber,
+          amount_piasters: amountPiasters,
+          provider_tx_id: providerTxId,
         };
-        state.payments.set(paymentReference, record);
+        state.payments.set(merchantTxId, record);
         if (idempotencyKey) {
           state.idempotencyKeys.set(idempotencyKey, record);
         }
@@ -131,43 +263,63 @@ export function createElectroCoMockServer(options = {}) {
         return;
       }
 
-      // POST /payments/:paymentReference/cancel
-      const cancelMatch = /^\/payments\/([^/]+)\/cancel$/.exec(url.pathname);
+      // POST /v2/payments/:merchant_tx_id/cancel
+      const cancelMatch = /^\/v2\/payments\/([^/]+)\/cancel$/.exec(url.pathname);
       if (req.method === 'POST' && cancelMatch) {
-        const paymentRef = decodeURIComponent(cancelMatch[1]);
+        const merchantTxId = decodeURIComponent(cancelMatch[1]);
         if (mode === 'REJECT') {
-          sendJson(res, 422, { cancelled: false, reason: 'Cancellation rejected by ElectroCo' });
-          return;
-        }
-        const existing = state.payments.get(paymentRef);
-        if (existing) {
-          state.payments.set(paymentRef, { ...existing, status: 'CANCELLED' });
-        }
-        sendJson(res, 200, { cancelled: true, paymentReference: paymentRef });
-        return;
-      }
-
-      // GET /payments/:paymentReference
-      const statusMatch = /^\/payments\/([^/]+)$/.exec(url.pathname);
-      if (req.method === 'GET' && statusMatch) {
-        const paymentRef = decodeURIComponent(statusMatch[1]);
-        if (mode === 'REJECT') {
-          sendJson(res, 200, {
-            status: 'REJECTED',
-            reason: state.rejectReason ?? 'Payment rejected on ElectroCo ledger',
+          sendJson(res, 422, {
+            cancellation_status: 'REJECTED',
+            cancelled: false,
+            merchant_tx_id: merchantTxId,
+            failure_reason: 'Cancellation rejected by ElectroCo',
           });
           return;
         }
-        const existing = state.payments.get(paymentRef);
+        const existing = state.payments.get(merchantTxId);
+        if (existing) {
+          state.payments.set(merchantTxId, {
+            ...existing,
+            payment_status: 'CANCELLED',
+          });
+        }
+        sendJson(res, 200, {
+          cancellation_status: 'CANCELLED',
+          cancelled: true,
+          merchant_tx_id: merchantTxId,
+        });
+        return;
+      }
+
+      // GET /v2/payments/:merchant_tx_id
+      const statusMatch = /^\/v2\/payments\/([^/]+)$/.exec(url.pathname);
+      if (req.method === 'GET' && statusMatch) {
+        const merchantTxId = decodeURIComponent(statusMatch[1]);
+        if (mode === 'REJECT') {
+          sendJson(res, 200, {
+            payment_status: 'REJECTED',
+            merchant_tx_id: merchantTxId,
+            failure_reason:
+              state.rejectReason ?? 'Payment rejected on ElectroCo ledger',
+          });
+          return;
+        }
+        const existing = state.payments.get(merchantTxId);
         if (!existing) {
-          sendJson(res, 404, { errorCode: 'EC_NOT_FOUND', reason: 'Payment reference not found' });
+          sendJson(res, 404, {
+            error_code: 'EC_NOT_FOUND',
+            failure_reason: 'Payment reference not found',
+          });
           return;
         }
         sendJson(res, 200, existing);
         return;
       }
 
-      sendJson(res, 404, { error: 'Not Found' });
+      sendJson(res, 404, {
+        error_code: 'EC_ENDPOINT_NOT_FOUND',
+        failure_reason: 'Not Found',
+      });
     },
   });
 }

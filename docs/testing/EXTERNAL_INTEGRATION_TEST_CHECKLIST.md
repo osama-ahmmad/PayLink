@@ -54,26 +54,26 @@ An exhaustive inspection of `backend/src/`, `backend/prisma/`, `backend/.env.exa
 
 ## C. Future Integration Requirements (Per Discovered Integration)
 
-### 1. ElectroCo (`REST_SYNC` — `ElectroCoAdapter`)
-1. **Purpose:** Real-time synchronous electricity bill inquiry, bill payment, status verification, and cancellation.
-2. **Dependent Internal Modules:** `BillInquiriesModule`, `PaymentsModule`, `RefundsModule`.
-3. **Expected External Communication:**
-   - Inquiry: `GET ${baseUrl}/bills/inquire?accountRef=<ref>`
-   - Payment: `POST ${baseUrl}/payments` with `Idempotency-Key` header and `{ paymentReference, billReference, billAmount }`
-   - Status Check: `GET ${baseUrl}/payments/<paymentReference>`
-   - Cancel: `POST ${baseUrl}/payments/<paymentReference>/cancel`
-4. **Required Provider Credentials:** API key (`X-API-Key` header) or final provider-issued credentials (**UNKNOWN** until provider onboarding).
-5. **Required Environment Variables:** `ELECTROCO_BASE_URL`, `ELECTROCO_API_KEY` (must be added to `.env.example` and `env.validation.ts`).
-6. **Sandbox Requirements:** ElectroCo sandbox base URL, test meter numbers (valid, not-found, rejected, timeout), and sandbox API key (**NOT FOUND IN SOURCE**).
-7. **Request/Response Contracts:** Partially defined in `electroco.adapter.ts` (`{ billReference, outstandingAmount }` and `{ status: PAID|CONFIRMED_PAID|REJECTED|FAILED, externalTransactionReference, reason }`); real external schema **NOT VERIFIED**.
-8. **Authentication:** Currently sends `X-API-Key` when `ELECTROCO_API_KEY` is set.
-9. **Callback/Webhook:** None expected for `REST_SYNC` v1; note `DEC-16` / `OQ-03` references potential ElectroCo v2 callback signing (**REQUIRES TEAM DECISION**).
-10. **Timeout Behavior:** Hard cap `10,000` ms (`MAX_BILLER_TIMEOUT_MS`, `BR-BIL-01`); inquiry throws `504 BILLER_TIMEOUT`; payment transitions `SENT_TO_BILLER → UNKNOWN`.
+### 1. ElectroCo (`REST_SYNC` API v2 — `ElectroCoAdapter`)
+1. **Purpose:** Real-time synchronous electricity bill inquiry, bill payment, status verification, and cancellation (upgraded to API v2 in `feat/electroco-v2`, proving `NFR-MOD-01`).
+2. **Dependent Internal Modules:** `BillInquiriesModule`, `PaymentsModule`, `RefundsModule` *(zero modifications required for v1 → v2 upgrade)*.
+3. **Expected External Communication (API v2):**
+   - Inquiry: `GET ${baseUrl}/v2/bills/inquire?meter_number=<ref>` → `{ meter_number, amount_due_piasters, currency, subscriber_name, meter_status }`
+   - Payment: `POST ${baseUrl}/v2/payments` with `Idempotency-Key` header and `{ merchant_tx_id, meter_number, amount_piasters }` (integer piasters via exact `BigInt` math) → `{ payment_status, merchant_tx_id, meter_number, amount_piasters, provider_tx_id, failure_reason? }`
+   - Status Check: `GET ${baseUrl}/v2/payments/<merchant_tx_id>`
+   - Cancel: `POST ${baseUrl}/v2/payments/<merchant_tx_id>/cancel`
+4. **Required Provider Credentials:** Mandatory `ELECTROCO_SIGNING_SECRET` (HMAC-SHA256, ≥16 chars) for live v2 calls; optional `ELECTROCO_API_KEY` (`X-API-Key`).
+5. **Required Environment Variables:** `ELECTROCO_BASE_URL`, `ELECTROCO_SIGNING_SECRET`, optional `ELECTROCO_API_KEY` (validated in `env.validation.ts`, documented in `.env.example` and `backend/.env.example`).
+6. **Sandbox Requirements:** Local containerized `mock-electroco` (`http://mock-electroco:4001`, API v2 + HMAC-SHA256 verification) runs in `docker-compose.yml` and PostgreSQL E2E tests; external production sandbox credentials remain vendor-dependent.
+7. **Request/Response Contracts:** Implemented and verified end-to-end in `electroco.adapter.ts`, `electroco-v2.util.ts`, and `mock-billers/electroco/server.mjs` (converts integer piasters ↔ exact EGP strings with zero floating-point arithmetic; rejects fractional piasters and non-integers).
+8. **Authentication & Request Signing (`DEC-16` / `OQ-03` Resolved):** Every live v2 request includes `X-ElectroCo-Timestamp` (Unix seconds, ±300s skew check) and `X-ElectroCo-Signature` (lowercase 64-char hex HMAC-SHA256 over `${timestamp}.${METHOD}.${pathAndQuery}.${rawBody}`), verified in constant time via `crypto.timingSafeEqual`. Fails closed (`503 BILLER_UNAVAILABLE`) if `ELECTROCO_SIGNING_SECRET` is unset; never logs secrets.
+9. **Callback/Webhook:** None expected for `REST_SYNC` v2; outbound requests are HMAC-signed synchronously.
+10. **Timeout Behavior:** Hard cap `10,000` ms (`DEFAULT_BILLER_TIMEOUT_MS`, `BR-BIL-01`); inquiry throws `504 BILLER_TIMEOUT`; payment transitions `SENT_TO_BILLER → UNKNOWN`.
 11. **Retry Behavior:** Zero retries inside adapter; `PaymentsService` schedules `UNKNOWN` re-queries at `+1m`, `+5m`, `+15m` (max 3 attempts).
-12. **Idempotency:** Sends `Idempotency-Key: <payment.idempotencyKey>` on `POST /payments`.
-13. **Error Handling:** 4xx → `422 BILLER_REJECTED` (inquiry) / `REJECTED` (payment); 5xx/network → `502 BILLER_UNAVAILABLE` (inquiry) / `REJECTED` or `TIMEOUT` (payment).
-14. **Security:** Never store secrets in plaintext `endpointConfig`; read API keys exclusively from env/secret manager; enforce HTTPS in production.
-15. **Required Integration Tests:** `EXT-001`..`EXT-005`, `EXT-009` (Section D).
+12. **Idempotency:** Sends `Idempotency-Key: <payment.idempotencyKey>` on `POST /v2/payments`.
+13. **Error Handling:** `401`/`403` signature rejection → `502 BILLER_UNAVAILABLE` (inquiry) / `REJECTED` with `error_code`/`failure_reason` (payment, releasing held funds); other 4xx → `422 BILLER_REJECTED` (inquiry) / `REJECTED` (payment); 5xx/network → `502 BILLER_UNAVAILABLE` (inquiry) / `TIMEOUT` (`UNKNOWN`) (payment).
+14. **Security:** Never store secrets in plaintext `endpointConfig`; read signing secrets/API keys exclusively from env/secret manager; enforce HTTPS in production.
+15. **Required Integration Tests:** Verified in `biller-adapters.spec.ts`, `electroco-v2.util.spec.ts`, `env.validation.spec.ts`, and live PostgreSQL 17 `biller-mock-servers.e2e-spec.ts`.
 
 ### 2. AquaCo (`SOAP_XML` — `AquaCoAdapter`)
 1. **Purpose:** Synchronous SOAP/XML water bill inquiry, strict non-overpayment execution (`paid <= due`, `BR-BIL-03`), status query, and cancellation.

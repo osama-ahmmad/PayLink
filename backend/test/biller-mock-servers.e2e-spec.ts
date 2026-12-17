@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -125,18 +126,22 @@ describe('Biller Runtime & Mock-Server Integration (Unmocked AppModule + Real HT
 
   const previousJwtSecret = process.env.JWT_SECRET;
   const previousCallbackSecret = process.env.BILLER_CALLBACK_SECRET;
+  const previousElectroCoSigningSecret = process.env.ELECTROCO_SIGNING_SECRET;
   const callbackSecret = 'paylink_mock_billers_e2e_hmac_secret_2026';
+  const electroCoSigningSecret = 'paylink_electroco_v2_e2e_hmac_secret_2026';
   const ids = createE2eTestIds('bmock');
   const password = 'PayLinkMock!2026';
 
   const adminPhone = ids.phoneNumber();
   const supportPhone = ids.phoneNumber();
   const customerPhone = ids.phoneNumber();
+  const electroV2CustomerPhone = ids.phoneNumber();
   const asyncCustomerPhone = ids.phoneNumber();
 
   let adminToken: string;
   let supportToken: string;
   let customerToken: string;
+  let electroV2CustomerToken: string;
   let asyncCustomerToken: string;
 
   let electroBillerId: bigint;
@@ -150,6 +155,7 @@ describe('Biller Runtime & Mock-Server Integration (Unmocked AppModule + Real HT
     process.env.JWT_SECRET =
       'paylink_mock_biller_e2e_jwt_secret_minimum_32_chars';
     process.env.BILLER_CALLBACK_SECRET = callbackSecret;
+    process.env.ELECTROCO_SIGNING_SECRET = electroCoSigningSecret;
 
     const mockRoot = resolve(process.cwd(), '..', 'mock-billers');
     electroMod = (await import(
@@ -167,6 +173,7 @@ describe('Biller Runtime & Mock-Server Integration (Unmocked AppModule + Real HT
 
     electroMock = electroMod.createElectroCoMockServer({
       env: { NODE_ENV: 'test' },
+      signingSecret: electroCoSigningSecret,
     });
     aquaMock = aquaMod.createAquaCoMockServer({
       env: { NODE_ENV: 'test' },
@@ -264,6 +271,17 @@ describe('Biller Runtime & Mock-Server Integration (Unmocked AppModule + Real HT
     };
 
     await fundCustomer(customerToken, 'fund-1');
+
+    await request(app.getHttpServer())
+      .post('/api/v1/users/register')
+      .send({
+        phoneNumber: electroV2CustomerPhone,
+        fullName: 'Mock E2E ElectroCo V2 Customer',
+        password,
+      })
+      .expect(201);
+    electroV2CustomerToken = await login(electroV2CustomerPhone);
+    await fundCustomer(electroV2CustomerToken, 'fund-v2');
 
     await request(app.getHttpServer())
       .post('/api/v1/users/register')
@@ -404,6 +422,11 @@ describe('Biller Runtime & Mock-Server Integration (Unmocked AppModule + Real HT
     } else {
       process.env.BILLER_CALLBACK_SECRET = previousCallbackSecret;
     }
+    if (previousElectroCoSigningSecret === undefined) {
+      delete process.env.ELECTROCO_SIGNING_SECRET;
+    } else {
+      process.env.ELECTROCO_SIGNING_SECRET = previousElectroCoSigningSecret;
+    }
   });
 
   it('ElectroCo REST/JSON: runs live inquiry, completes payment synchronously, consumes inquiry atomically, and blocks reuse', async () => {
@@ -436,7 +459,40 @@ describe('Biller Runtime & Mock-Server Integration (Unmocked AppModule + Real HT
       .expect(200);
 
     expect(payRes.body.data.status).toBe(PaymentStatus.COMPLETED);
-    expect(payRes.body.data.externalTransactionReference).toContain('EC-TX-');
+    expect(payRes.body.data.externalTransactionReference).toContain('EC-V2-TX-');
+    expect(payRes.body.data.billAmount).toBe('350.00');
+    expect(payRes.body.data.serviceFee).toBe('2.50');
+    expect(payRes.body.data.totalAmount).toBe('352.50');
+
+    const dbPayment = await prisma.payment.findUniqueOrThrow({
+      where: { id: BigInt(payRes.body.data.id as string) },
+      include: {
+        journalTransactions: {
+          include: { ledgerEntries: true },
+        },
+      },
+    });
+    expect(dbPayment.billAmount.toFixed(2)).toBe('350.00');
+    expect(dbPayment.serviceFee.toFixed(2)).toBe('2.50');
+    expect(dbPayment.totalAmount.toFixed(2)).toBe('352.50');
+    expect(dbPayment.journalTransactions.length).toBeGreaterThanOrEqual(2);
+    for (const journal of dbPayment.journalTransactions) {
+      const debits = journal.ledgerEntries
+        .filter((entry) => entry.entrySide === 'DEBIT')
+        .reduce(
+          (acc, entry) =>
+            acc + BigInt(entry.amount.toFixed(2).replace('.', '')),
+          0n,
+        );
+      const credits = journal.ledgerEntries
+        .filter((entry) => entry.entrySide === 'CREDIT')
+        .reduce(
+          (acc, entry) =>
+            acc + BigInt(entry.amount.toFixed(2).replace('.', '')),
+          0n,
+        );
+      expect(debits).toBe(credits);
+    }
 
     const dbInquiry = await prisma.billInquiry.findUniqueOrThrow({
       where: { id: BigInt(inquiryId) },
@@ -455,6 +511,159 @@ describe('Biller Runtime & Mock-Server Integration (Unmocked AppModule + Real HT
         billAmount: '350.00',
       })
       .expect(409);
+  });
+
+  it('ElectroCo API v2: preserves exact piaster-to-EGP precision (1999 piasters -> 19.99 EGP) in payment/ledger and enforces HMAC-SHA256 signatures', async () => {
+    // 1. Live fractional-EGP inquiry & payment (1999 piasters <-> 19.99 EGP, classic IEEE 754 float trap)
+    const walletBeforeRes = await request(app.getHttpServer())
+      .get('/api/v1/wallets/me')
+      .set('Authorization', `Bearer ${electroV2CustomerToken}`)
+      .expect(200);
+    const availableBefore = walletBeforeRes.body.data.availableBalance as string;
+
+    const inquiryRes = await request(app.getHttpServer())
+      .post('/api/v1/bill-inquiries')
+      .set('Authorization', `Bearer ${electroV2CustomerToken}`)
+      .send({
+        billerId: electroBillerId.toString(),
+        billReference: 'MTR-1999',
+        parameters: { meter_number: 'MTR-1999' },
+      })
+      .expect(201);
+
+    expect(inquiryRes.body.data.billReference).toBe('MTR-1999');
+    expect(inquiryRes.body.data.outstandingAmount).toBe('19.99');
+    expect(inquiryRes.body.data.feeAmount).toBe('2.50');
+    expect(inquiryRes.body.data.totalDue).toBe('22.49');
+
+    const payRes = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${electroV2CustomerToken}`)
+      .set('Idempotency-Key', ids.idempotencyKey('elc-v2-1999'))
+      .send({
+        billerId: electroBillerId.toString(),
+        billInquiryId: inquiryRes.body.data.id as string,
+        billReference: 'MTR-1999',
+        billAmount: '19.99',
+      })
+      .expect(200);
+
+    expect(payRes.body.data.status).toBe(PaymentStatus.COMPLETED);
+    expect(payRes.body.data.billAmount).toBe('19.99');
+    expect(payRes.body.data.serviceFee).toBe('2.50');
+    expect(payRes.body.data.totalAmount).toBe('22.49');
+    expect(payRes.body.data.externalTransactionReference).toContain('EC-V2-TX-');
+
+    const walletAfterRes = await request(app.getHttpServer())
+      .get('/api/v1/wallets/me')
+      .set('Authorization', `Bearer ${electroV2CustomerToken}`)
+      .expect(200);
+    const beforePiasters = BigInt(availableBefore.replace('.', ''));
+    const afterPiasters = BigInt(
+      (walletAfterRes.body.data.availableBalance as string).replace('.', ''),
+    );
+    expect(beforePiasters - afterPiasters).toBe(2249n);
+    expect(walletAfterRes.body.data.heldBalance).toBe('0.00');
+
+    // 2. Direct mock-electroco v2 signature & timestamp enforcement
+    const unsignedRes = await fetch(
+      `${electroBaseUrl}/v2/bills/inquire?meter_number=MTR-00123456`,
+    );
+    expect(unsignedRes.status).toBe(401);
+
+    const nowTs = Math.floor(Date.now() / 1000).toString();
+    const tamperedSigRes = await fetch(
+      `${electroBaseUrl}/v2/bills/inquire?meter_number=MTR-00123456`,
+      {
+        headers: {
+          'X-ElectroCo-Timestamp': nowTs,
+          'X-ElectroCo-Signature': '0'.repeat(64),
+        },
+      },
+    );
+    expect(tamperedSigRes.status).toBe(401);
+
+    const expiredTs = (Math.floor(Date.now() / 1000) - 600).toString();
+    const expiredSig = createHmac('sha256', electroCoSigningSecret)
+      .update(
+        `${expiredTs}.GET./v2/bills/inquire?meter_number=MTR-00123456.`,
+        'utf8',
+      )
+      .digest('hex');
+    const expiredRes = await fetch(
+      `${electroBaseUrl}/v2/bills/inquire?meter_number=MTR-00123456`,
+      {
+        headers: {
+          'X-ElectroCo-Timestamp': expiredTs,
+          'X-ElectroCo-Signature': expiredSig,
+        },
+      },
+    );
+    expect(expiredRes.status).toBe(401);
+
+    // Signed request with non-integer piasters is rejected with 400
+    const badPiastersBody = JSON.stringify({
+      merchant_tx_id: 'PAY-BAD-PIASTERS',
+      meter_number: 'MTR-1999',
+      amount_piasters: 19.99,
+    });
+    const badPiastersSig = createHmac('sha256', electroCoSigningSecret)
+      .update(`${nowTs}.POST./v2/payments.${badPiastersBody}`, 'utf8')
+      .digest('hex');
+    const badPiastersRes = await fetch(`${electroBaseUrl}/v2/payments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-ElectroCo-Timestamp': nowTs,
+        'X-ElectroCo-Signature': badPiastersSig,
+      },
+      body: badPiastersBody,
+    });
+    expect(badPiastersRes.status).toBe(400);
+
+    // 3. Mismatched secret on PayLink side: inquiry fails (502) and payment cleanly releases held funds (REFUNDED)
+    const savedSecret = process.env.ELECTROCO_SIGNING_SECRET;
+    process.env.ELECTROCO_SIGNING_SECRET = 'wrong_electroco_v2_secret_mismatch';
+    try {
+      const badInquiry = await request(app.getHttpServer())
+        .post('/api/v1/bill-inquiries')
+        .set('Authorization', `Bearer ${electroV2CustomerToken}`)
+        .send({
+          billerId: electroBillerId.toString(),
+          billReference: 'MTR-00123456',
+          parameters: { meter_number: 'MTR-00123456' },
+        })
+        .expect(502);
+      expect(badInquiry.body.error.code).toBe(
+        BillerIntegrationErrorCode.BILLER_UNAVAILABLE,
+      );
+      expect(JSON.stringify(badInquiry.body)).not.toContain(
+        'wrong_electroco_v2_secret_mismatch',
+      );
+
+      const badPay = await request(app.getHttpServer())
+        .post('/api/v1/payments')
+        .set('Authorization', `Bearer ${electroV2CustomerToken}`)
+        .set('Idempotency-Key', ids.idempotencyKey('elc-v2-badsig'))
+        .send({
+          billerId: electroBillerId.toString(),
+          billReference: 'MTR-00123456',
+          billAmount: '50.00',
+        })
+        .expect(200);
+      expect(badPay.body.data.status).toBe(PaymentStatus.REFUNDED);
+
+      const walletPostReject = await request(app.getHttpServer())
+        .get('/api/v1/wallets/me')
+        .set('Authorization', `Bearer ${electroV2CustomerToken}`)
+        .expect(200);
+      expect(walletPostReject.body.data.availableBalance).toBe(
+        walletAfterRes.body.data.availableBalance,
+      );
+      expect(walletPostReject.body.data.heldBalance).toBe('0.00');
+    } finally {
+      process.env.ELECTROCO_SIGNING_SECRET = savedSecret;
+    }
   });
 
   it('ElectroCo timeout and transient HTTP 500 map to UNKNOWN with held funds, then retry resolves cleanly', async () => {

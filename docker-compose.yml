@@ -19,6 +19,7 @@ services:
       JWT_EXPIRES_IN_SECONDS: ${JWT_EXPIRES_IN_SECONDS:-3600}
       BILLER_CALLBACK_SECRET: ${BILLER_CALLBACK_SECRET:-}
       ELECTROCO_BASE_URL: http://mock-electroco:4001
+      ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-}
       AQUACO_BASE_URL: http://mock-aquaco:4002/soap
       TOPUPNET_BASE_URL: http://mock-topupnet:4003
       TOPUPNET_CALLBACK_URL: http://app:3000/api/v1/payments/callbacks/TOPUPNET
@@ -103,6 +104,7 @@ services:
     environment:
       NODE_ENV: ${MOCK_BILLER_NODE_ENV:-development}
       PORT: 4001
+      ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-}
 
     healthcheck:
       test:
