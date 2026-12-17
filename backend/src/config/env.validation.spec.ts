@@ -103,6 +103,7 @@ describe('validateEnv', () => {
     const result = validateEnv({
       DATABASE_URL: validDatabaseUrl,
       ELECTROCO_BASE_URL: 'http://mock-electroco:4001',
+      ELECTROCO_SIGNING_SECRET: 'electroco_v2_hmac_secret_2026',
       AQUACO_BASE_URL: 'http://mock-aquaco:4002/soap',
       TOPUPNET_BASE_URL: 'http://mock-topupnet:4003',
       TOPUPNET_CALLBACK_URL: 'http://app:3000/api/v1/payments/callbacks/TOPUPNET',
@@ -110,6 +111,9 @@ describe('validateEnv', () => {
     });
 
     expect(result.ELECTROCO_BASE_URL).toBe('http://mock-electroco:4001');
+    expect(result.ELECTROCO_SIGNING_SECRET).toBe(
+      'electroco_v2_hmac_secret_2026',
+    );
     expect(result.AQUACO_BASE_URL).toBe('http://mock-aquaco:4002/soap');
     expect(result.TOPUPNET_BASE_URL).toBe('http://mock-topupnet:4003');
     expect(result.TOPUPNET_CALLBACK_URL).toBe(
@@ -118,6 +122,23 @@ describe('validateEnv', () => {
     expect(result.BILLER_CALLBACK_SECRET_TOPUPNET).toBe(
       'topupnet_callback_secret_2026',
     );
+  });
+
+  it('rejects short ELECTROCO_SIGNING_SECRET without leaking the secret value', () => {
+    const shortSecret = 'short_ec_sec';
+    try {
+      validateEnv({
+        DATABASE_URL: validDatabaseUrl,
+        ELECTROCO_SIGNING_SECRET: shortSecret,
+      });
+      expect.unreachable('Expected validateEnv to throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain(
+        'Invalid ELECTROCO_SIGNING_SECRET',
+      );
+      expect((error as Error).message).not.toContain(shortSecret);
+    }
   });
 
   it('rejects malformed or non-http(s) biller base URLs without leaking credentials', () => {

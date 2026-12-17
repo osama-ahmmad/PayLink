@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { HttpStatus } from '@nestjs/common';
 import { vi } from 'vitest';
 import { BillerProtocol } from '../../../../common/enums/domain.enums.js';
@@ -63,20 +64,49 @@ describe('External Biller Adapters & Factory', () => {
     });
   });
 
-  describe('ElectroCoAdapter (REST_SYNC)', () => {
-    it('parses valid JSON inquiry response and enforces exact Decimal formatting', async () => {
-      const transport: BillerHttpTransport = {
-        fetch: vi.fn().mockResolvedValue({
-          ok: true,
-          status: 200,
-          text: async () =>
-            JSON.stringify({
-              billReference: 'MTR-00123456',
-              outstandingAmount: '350.5',
-              customerName: 'Test Account',
-            }),
-        }),
-      };
+  describe('ElectroCoAdapter (REST_SYNC v2)', () => {
+    const testSigningSecret = 'electroco_v2_test_signing_secret_2026';
+    let previousSigningSecret: string | undefined;
+
+    beforeEach(() => {
+      previousSigningSecret = process.env.ELECTROCO_SIGNING_SECRET;
+      process.env.ELECTROCO_SIGNING_SECRET = testSigningSecret;
+    });
+
+    afterEach(() => {
+      if (previousSigningSecret === undefined) {
+        delete process.env.ELECTROCO_SIGNING_SECRET;
+      } else {
+        process.env.ELECTROCO_SIGNING_SECRET = previousSigningSecret;
+      }
+    });
+
+    function expectedSignature(
+      timestamp: string,
+      method: string,
+      pathAndQuery: string,
+      rawBody = '',
+      secret = testSigningSecret,
+    ): string {
+      return createHmac('sha256', secret)
+        .update(`${timestamp}.${method.toUpperCase()}.${pathAndQuery}.${rawBody}`, 'utf8')
+        .digest('hex');
+    }
+
+    it('calls v2 inquiry endpoint with HMAC-SHA256 signature headers and converts integer piasters to exact EGP', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            meter_number: 'MTR-00123456',
+            amount_due_piasters: 35050,
+            currency: 'EGP',
+            subscriber_name: 'Test Account',
+            meter_status: 'ACTIVE',
+          }),
+      });
+      const transport: BillerHttpTransport = { fetch: fetchMock };
 
       const adapter = new ElectroCoAdapter(transport);
       const result = await adapter.inquireBill('MTR-00123456', {
@@ -85,10 +115,308 @@ describe('External Biller Adapters & Factory', () => {
 
       expect(result.billReference).toBe('MTR-00123456');
       expect(result.outstandingAmount).toBe('350.50');
-      expect(transport.fetch).toHaveBeenCalledWith(
-        'http://electroco.local/bills/inquire?accountRef=MTR-00123456',
-        expect.objectContaining({ method: 'GET' }),
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://electroco.local/v2/bills/inquire?meter_number=MTR-00123456',
+        expect.objectContaining({
+          method: 'GET',
+          headers: expect.objectContaining({
+            'X-ElectroCo-Timestamp': expect.stringMatching(/^\d+$/),
+            'X-ElectroCo-Signature': expect.stringMatching(/^[0-9a-f]{64}$/),
+          }),
+        }),
       );
+
+      const callInit = fetchMock.mock.calls[0]?.[1] as {
+        headers: Record<string, string>;
+      };
+      const ts = callInit.headers['X-ElectroCo-Timestamp'];
+      expect(callInit.headers['X-ElectroCo-Signature']).toBe(
+        expectedSignature(
+          ts,
+          'GET',
+          '/v2/bills/inquire?meter_number=MTR-00123456',
+          '',
+        ),
+      );
+    });
+
+    it('converts edge-case piaster amounts to exact EGP without float drift (0, 5, 1999, 1000000)', async () => {
+      const cases: Array<[number, string]> = [
+        [0, '0.00'],
+        [5, '0.05'],
+        [1999, '19.99'],
+        [1000000, '10000.00'],
+      ];
+
+      for (const [piasters, expectedEgp] of cases) {
+        const transport: BillerHttpTransport = {
+          fetch: vi.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                meter_number: 'MTR-EDGE',
+                amount_due_piasters: piasters,
+                currency: 'EGP',
+              }),
+          }),
+        };
+
+        const adapter = new ElectroCoAdapter(transport);
+        const result = await adapter.inquireBill('MTR-EDGE', {
+          endpointConfig: { baseUrl: 'http://electroco.local' },
+        });
+        expect(result.outstandingAmount).toBe(expectedEgp);
+      }
+    });
+
+    it('sends signed v2 payment payload with renamed fields and exact integer piasters (no IEEE 754 float error)', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            payment_status: 'CONFIRMED_PAID',
+            merchant_tx_id: 'PAY-V2-1999',
+            meter_number: 'MTR-00123456',
+            amount_piasters: 1999,
+            provider_tx_id: 'EC-V2-TX-1999',
+          }),
+      });
+      const transport: BillerHttpTransport = { fetch: fetchMock };
+
+      const adapter = new ElectroCoAdapter(transport);
+      const result = await adapter.executePayment(
+        {
+          paymentReference: 'PAY-V2-1999',
+          billReference: 'MTR-00123456',
+          billAmount: '19.99',
+          idempotencyKey: 'idem-v2-1999',
+        },
+        {
+          endpointConfig: { baseUrl: 'http://electroco.local', timeoutMs: 5000 },
+        },
+      );
+
+      expect(result).toEqual({
+        outcome: 'PAID',
+        externalTransactionReference: 'EC-V2-TX-1999',
+      });
+
+      const expectedBody = JSON.stringify({
+        merchant_tx_id: 'PAY-V2-1999',
+        meter_number: 'MTR-00123456',
+        amount_piasters: 1999,
+      });
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://electroco.local/v2/payments',
+        expect.objectContaining({
+          method: 'POST',
+          body: expectedBody,
+          headers: expect.objectContaining({
+            'Idempotency-Key': 'idem-v2-1999',
+            'X-ElectroCo-Timestamp': expect.stringMatching(/^\d+$/),
+            'X-ElectroCo-Signature': expect.stringMatching(/^[0-9a-f]{64}$/),
+          }),
+        }),
+      );
+
+      const callInit = fetchMock.mock.calls[0]?.[1] as {
+        headers: Record<string, string>;
+        body: string;
+      };
+      const ts = callInit.headers['X-ElectroCo-Timestamp'];
+      expect(callInit.headers['X-ElectroCo-Signature']).toBe(
+        expectedSignature(ts, 'POST', '/v2/payments', expectedBody),
+      );
+    });
+
+    it('rejects fractional piaster and invalid outbound payment amounts before making HTTP calls', async () => {
+      const fetchMock = vi.fn();
+      const adapter = new ElectroCoAdapter({ fetch: fetchMock });
+
+      for (const invalidAmount of ['350.125', '0.001', '-10.00', '0.00', 'abc']) {
+        await expect(
+          adapter.executePayment(
+            {
+              paymentReference: 'PAY-BAD-AMT',
+              billReference: 'MTR-1',
+              billAmount: invalidAmount,
+              idempotencyKey: 'idem-bad-amt',
+            },
+            { endpointConfig: { baseUrl: 'http://electroco.local' } },
+          ),
+        ).rejects.toMatchObject({
+          code: BillerIntegrationErrorCode.BILLER_INVALID_RESPONSE,
+        });
+      }
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('signs v2 status query and cancellation requests and maps v2 response fields', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              payment_status: 'PAID',
+              merchant_tx_id: 'PAY-STAT-1',
+              meter_number: 'MTR-1',
+              amount_piasters: 35000,
+              provider_tx_id: 'EC-V2-STAT-1',
+            }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              cancellation_status: 'CANCELLED',
+              cancelled: true,
+              merchant_tx_id: 'PAY-STAT-1',
+            }),
+        });
+
+      const adapter = new ElectroCoAdapter({ fetch: fetchMock });
+      const statusRes = await adapter.queryPaymentStatus('PAY-STAT-1', {
+        endpointConfig: { baseUrl: 'http://electroco.local' },
+      });
+      expect(statusRes).toEqual({
+        outcome: 'PAID',
+        externalTransactionReference: 'EC-V2-STAT-1',
+      });
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        1,
+        'http://electroco.local/v2/payments/PAY-STAT-1',
+        expect.objectContaining({
+          method: 'GET',
+          headers: expect.objectContaining({
+            'X-ElectroCo-Timestamp': expect.stringMatching(/^\d+$/),
+            'X-ElectroCo-Signature': expect.stringMatching(/^[0-9a-f]{64}$/),
+          }),
+        }),
+      );
+
+      const cancelled = await adapter.notifyCancellation('PAY-STAT-1', {
+        endpointConfig: { baseUrl: 'http://electroco.local' },
+      });
+      expect(cancelled).toBe(true);
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        2,
+        'http://electroco.local/v2/payments/PAY-STAT-1/cancel',
+        expect.objectContaining({
+          method: 'POST',
+          headers: expect.objectContaining({
+            'X-ElectroCo-Timestamp': expect.stringMatching(/^\d+$/),
+            'X-ElectroCo-Signature': expect.stringMatching(/^[0-9a-f]{64}$/),
+          }),
+        }),
+      );
+    });
+
+    it('fails closed without leaking secret when ELECTROCO_SIGNING_SECRET is missing on live calls', async () => {
+      delete process.env.ELECTROCO_SIGNING_SECRET;
+      const fetchMock = vi.fn();
+      const adapter = new ElectroCoAdapter({ fetch: fetchMock });
+
+      await expect(
+        adapter.inquireBill('MTR-00123456', {
+          endpointConfig: { baseUrl: 'http://electroco.local' },
+        }),
+      ).rejects.toMatchObject({
+        code: BillerIntegrationErrorCode.BILLER_UNAVAILABLE,
+      });
+
+      await expect(
+        adapter.executePayment(
+          {
+            paymentReference: 'PAY-NO-SECRET',
+            billReference: 'MTR-00123456',
+            billAmount: '50.00',
+            idempotencyKey: 'idem-no-secret',
+          },
+          { endpointConfig: { baseUrl: 'http://electroco.local' } },
+        ),
+      ).rejects.toMatchObject({
+        code: BillerIntegrationErrorCode.BILLER_UNAVAILABLE,
+      });
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('handles HTTP 401 signature rejection cleanly without leaking signing secrets', async () => {
+      const transport: BillerHttpTransport = {
+        fetch: vi.fn().mockResolvedValue({
+          ok: false,
+          status: 401,
+          text: async () =>
+            JSON.stringify({
+              error_code: 'EC_INVALID_SIGNATURE',
+              failure_reason: 'Request signature verification failed',
+            }),
+        }),
+      };
+
+      const adapter = new ElectroCoAdapter(transport);
+
+      try {
+        await adapter.inquireBill('MTR-00123456', {
+          endpointConfig: { baseUrl: 'http://electroco.local' },
+        });
+        expect.unreachable('Expected HTTP 401 inquiry to throw');
+      } catch (error) {
+        expect(error).toBeInstanceOf(BillerIntegrationException);
+        expect((error as BillerIntegrationException).code).toBe(
+          BillerIntegrationErrorCode.BILLER_UNAVAILABLE,
+        );
+        expect((error as Error).message).not.toContain(testSigningSecret);
+      }
+
+      const payRes = await adapter.executePayment(
+        {
+          paymentReference: 'PAY-401',
+          billReference: 'MTR-00123456',
+          billAmount: '50.00',
+          idempotencyKey: 'idem-401',
+        },
+        { endpointConfig: { baseUrl: 'http://electroco.local' } },
+      );
+      expect(payRes.outcome).toBe('REJECTED');
+      expect(payRes.reason).toContain('EC_INVALID_SIGNATURE');
+      expect(payRes.reason).not.toContain(testSigningSecret);
+    });
+
+    it('preserves v2 provider error_code and failure_reason on 422 business rejection', async () => {
+      const transport: BillerHttpTransport = {
+        fetch: vi.fn().mockResolvedValue({
+          ok: false,
+          status: 422,
+          text: async () =>
+            JSON.stringify({
+              payment_status: 'REJECTED',
+              error_code: 'EC_METER_SUSPENDED',
+              failure_reason: 'Meter account is suspended',
+            }),
+        }),
+      };
+
+      const adapter = new ElectroCoAdapter(transport);
+      const payRes = await adapter.executePayment(
+        {
+          paymentReference: 'PAY-422-V2',
+          billReference: 'MTR-SUSP',
+          billAmount: '100.00',
+          idempotencyKey: 'idem-422-v2',
+        },
+        { endpointConfig: { baseUrl: 'http://electroco.local' } },
+      );
+      expect(payRes.outcome).toBe('REJECTED');
+      expect(payRes.reason).toContain('EC_METER_SUSPENDED');
+      expect(payRes.reason).toContain('Meter account is suspended');
     });
 
     it('maps timeouts to 504 BILLER_TIMEOUT on inquiry and TIMEOUT outcome on payment (BR-BIL-01)', async () => {
@@ -138,27 +466,29 @@ describe('External Biller Adapters & Factory', () => {
       }
     });
 
-    it('validates provider response payload and rejects invalid monetary strings', async () => {
-      const transport: BillerHttpTransport = {
-        fetch: vi.fn().mockResolvedValue({
-          ok: true,
-          status: 200,
-          text: async () =>
-            JSON.stringify({
-              billReference: 'MTR-1',
-              outstandingAmount: 'invalid-money',
-            }),
-        }),
-      };
+    it('validates v2 provider response payload and rejects non-integer, negative, or string piaster amounts', async () => {
+      for (const badAmount of [350.5, -100, '35000', null]) {
+        const transport: BillerHttpTransport = {
+          fetch: vi.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                meter_number: 'MTR-1',
+                amount_due_piasters: badAmount,
+              }),
+          }),
+        };
 
-      const adapter = new ElectroCoAdapter(transport);
-      await expect(
-        adapter.inquireBill('MTR-1', {
-          endpointConfig: { baseUrl: 'http://electroco.local' },
-        }),
-      ).rejects.toMatchObject({
-        code: BillerIntegrationErrorCode.BILLER_INVALID_RESPONSE,
-      });
+        const adapter = new ElectroCoAdapter(transport);
+        await expect(
+          adapter.inquireBill('MTR-1', {
+            endpointConfig: { baseUrl: 'http://electroco.local' },
+          }),
+        ).rejects.toMatchObject({
+          code: BillerIntegrationErrorCode.BILLER_INVALID_RESPONSE,
+        });
+      }
     });
   });
 
@@ -253,101 +583,123 @@ describe('External Biller Adapters & Factory', () => {
     });
 
     it('DEF-08: maps transient HTTP 502/503/504 responses to TIMEOUT across ElectroCo, AquaCo, and TopUpNet while preserving 4xx/Fault as REJECTED', async () => {
-      const makeTransport = (status: number, body: string): BillerHttpTransport => ({
-        fetch: vi.fn().mockResolvedValue({
-          ok: false,
-          status,
-          text: async () => body,
-        }),
-      });
-      const req = {
-        paymentReference: 'PAY-503-1',
-        billReference: 'REF-1',
-        billAmount: '100.00',
-        idempotencyKey: 'idem-503-1',
-      };
-      const ctx = { endpointConfig: { baseUrl: 'http://biller.local' } };
+      const previousSecret = process.env.ELECTROCO_SIGNING_SECRET;
+      process.env.ELECTROCO_SIGNING_SECRET =
+        'electroco_v2_test_signing_secret_2026';
+      try {
+        const makeTransport = (status: number, body: string): BillerHttpTransport => ({
+          fetch: vi.fn().mockResolvedValue({
+            ok: false,
+            status,
+            text: async () => body,
+          }),
+        });
+        const req = {
+          paymentReference: 'PAY-503-1',
+          billReference: 'REF-1',
+          billAmount: '100.00',
+          idempotencyKey: 'idem-503-1',
+        };
+        const ctx = { endpointConfig: { baseUrl: 'http://biller.local' } };
 
-      const electro503 = await new ElectroCoAdapter(
-        makeTransport(503, 'Service Unavailable'),
-      ).executePayment(req, ctx);
-      expect(electro503.outcome).toBe('TIMEOUT');
+        const electro503 = await new ElectroCoAdapter(
+          makeTransport(503, 'Service Unavailable'),
+        ).executePayment(req, ctx);
+        expect(electro503.outcome).toBe('TIMEOUT');
 
-      const electro422 = await new ElectroCoAdapter(
-        makeTransport(422, 'Rejected'),
-      ).executePayment(req, ctx);
-      expect(electro422.outcome).toBe('REJECTED');
+        const electro422 = await new ElectroCoAdapter(
+          makeTransport(422, 'Rejected'),
+        ).executePayment(req, ctx);
+        expect(electro422.outcome).toBe('REJECTED');
 
-      const aqua502 = await new AquaCoAdapter(
-        makeTransport(502, 'Bad Gateway'),
-      ).executePayment(req, ctx);
-      expect(aqua502.outcome).toBe('TIMEOUT');
+        const aqua502 = await new AquaCoAdapter(
+          makeTransport(502, 'Bad Gateway'),
+        ).executePayment(req, ctx);
+        expect(aqua502.outcome).toBe('TIMEOUT');
 
-      const aquaFault = await new AquaCoAdapter(
-        makeTransport(
-          500,
-          '<soapenv:Envelope><soapenv:Body><soapenv:Fault><faultstring>Overpayment</faultstring></soapenv:Fault></soapenv:Body></soapenv:Envelope>',
-        ),
-      ).executePayment(req, ctx);
-      expect(aquaFault.outcome).toBe('REJECTED');
+        const aquaFault = await new AquaCoAdapter(
+          makeTransport(
+            500,
+            '<soapenv:Envelope><soapenv:Body><soapenv:Fault><faultstring>Overpayment</faultstring></soapenv:Fault></soapenv:Body></soapenv:Envelope>',
+          ),
+        ).executePayment(req, ctx);
+        expect(aquaFault.outcome).toBe('REJECTED');
 
-      const topup504 = await new TopUpNetAdapter(
-        makeTransport(504, 'Gateway Timeout'),
-      ).executePayment(req, ctx);
-      expect(topup504.outcome).toBe('TIMEOUT');
+        const topup504 = await new TopUpNetAdapter(
+          makeTransport(504, 'Gateway Timeout'),
+        ).executePayment(req, ctx);
+        expect(topup504.outcome).toBe('TIMEOUT');
+      } finally {
+        if (previousSecret === undefined) {
+          delete process.env.ELECTROCO_SIGNING_SECRET;
+        } else {
+          process.env.ELECTROCO_SIGNING_SECRET = previousSecret;
+        }
+      }
     });
 
     it('normalizes transient HTTP 500 (non-Fault) and network failures (ECONNREFUSED) to TIMEOUT across ElectroCo, AquaCo, and TopUpNet', async () => {
-      const makeStatusTransport = (
-        status: number,
-        body: string,
-      ): BillerHttpTransport => ({
-        fetch: vi.fn().mockResolvedValue({
-          ok: false,
-          status,
-          text: async () => body,
-        }),
-      });
-      const networkErrorTransport: BillerHttpTransport = {
-        fetch: vi.fn().mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:4001')),
-      };
-      const req = {
-        paymentReference: 'PAY-TRANSIENT-500',
-        billReference: 'REF-500',
-        billAmount: '150.00',
-        idempotencyKey: 'idem-transient-500',
-      };
-      const ctx = { endpointConfig: { baseUrl: 'http://biller.local' } };
+      const previousSecret = process.env.ELECTROCO_SIGNING_SECRET;
+      process.env.ELECTROCO_SIGNING_SECRET =
+        'electroco_v2_test_signing_secret_2026';
+      try {
+        const makeStatusTransport = (
+          status: number,
+          body: string,
+        ): BillerHttpTransport => ({
+          fetch: vi.fn().mockResolvedValue({
+            ok: false,
+            status,
+            text: async () => body,
+          }),
+        });
+        const networkErrorTransport: BillerHttpTransport = {
+          fetch: vi.fn().mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:4001')),
+        };
+        const req = {
+          paymentReference: 'PAY-TRANSIENT-500',
+          billReference: 'REF-500',
+          billAmount: '150.00',
+          idempotencyKey: 'idem-transient-500',
+        };
+        const ctx = { endpointConfig: { baseUrl: 'http://biller.local' } };
 
-      const electro500 = await new ElectroCoAdapter(
-        makeStatusTransport(500, 'Internal Server Error'),
-      ).executePayment(req, ctx);
-      expect(electro500.outcome).toBe('TIMEOUT');
+        const electro500 = await new ElectroCoAdapter(
+          makeStatusTransport(500, 'Internal Server Error'),
+        ).executePayment(req, ctx);
+        expect(electro500.outcome).toBe('TIMEOUT');
 
-      const aqua500NoFault = await new AquaCoAdapter(
-        makeStatusTransport(500, '<html>500 Upstream Proxy Failure</html>'),
-      ).executePayment(req, ctx);
-      expect(aqua500NoFault.outcome).toBe('TIMEOUT');
+        const aqua500NoFault = await new AquaCoAdapter(
+          makeStatusTransport(500, '<html>500 Upstream Proxy Failure</html>'),
+        ).executePayment(req, ctx);
+        expect(aqua500NoFault.outcome).toBe('TIMEOUT');
 
-      const topup500 = await new TopUpNetAdapter(
-        makeStatusTransport(500, '{"error":"temporary outage"}'),
-      ).executePayment(req, ctx);
-      expect(topup500.outcome).toBe('TIMEOUT');
+        const topup500 = await new TopUpNetAdapter(
+          makeStatusTransport(500, '{"error":"temporary outage"}'),
+        ).executePayment(req, ctx);
+        expect(topup500.outcome).toBe('TIMEOUT');
 
-      const electroNetErr = await new ElectroCoAdapter(
-        networkErrorTransport,
-      ).executePayment(req, ctx);
-      expect(electroNetErr.outcome).toBe('TIMEOUT');
+        const electroNetErr = await new ElectroCoAdapter(
+          networkErrorTransport,
+        ).executePayment(req, ctx);
+        expect(electroNetErr.outcome).toBe('TIMEOUT');
 
-      const aquaNetErr = await new AquaCoAdapter(
-        networkErrorTransport,
-      ).executePayment(req, ctx);
-      expect(aquaNetErr.outcome).toBe('TIMEOUT');
+        const aquaNetErr = await new AquaCoAdapter(
+          networkErrorTransport,
+        ).executePayment(req, ctx);
+        expect(aquaNetErr.outcome).toBe('TIMEOUT');
 
-      const topupNetErr = await new TopUpNetAdapter(
-        networkErrorTransport,
-      ).executePayment(req, ctx);
-      expect(topupNetErr.outcome).toBe('TIMEOUT');
+        const topupNetErr = await new TopUpNetAdapter(
+          networkErrorTransport,
+        ).executePayment(req, ctx);
+        expect(topupNetErr.outcome).toBe('TIMEOUT');
+      } finally {
+        if (previousSecret === undefined) {
+          delete process.env.ELECTROCO_SIGNING_SECRET;
+        } else {
+          process.env.ELECTROCO_SIGNING_SECRET = previousSecret;
+        }
+      }
     });
 
     it('parses AquaCo provider-specific SOAP/XML field names and preserves provider error codes on Fault rejection', async () => {
