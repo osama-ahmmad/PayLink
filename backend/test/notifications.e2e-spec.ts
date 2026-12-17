@@ -4,13 +4,18 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
 import {
+  AccountStatus,
   BillerProtocol,
+  DisputeStatus,
   FeeType,
+  KycStatus,
   NotificationChannel,
   NotificationStatus,
   OutboxEventStatus,
   PaymentStatus,
+  RefundStatus,
   UserRole,
+  VerificationTier,
 } from '../src/common/enums/domain.enums.js';
 import { hashPassword } from '../src/modules/identity-administration/users/utils/password-hasher.util.js';
 import {
@@ -396,5 +401,187 @@ describe('NotificationsModule — Hard Case #5, Transactional Outbox & Worker Du
       occurredAt: new Date().toISOString(),
     });
     expect(smsSendCalls).toBe(callsBeforeDup);
+  });
+
+  it('DEF-13: delivers refund and dispute-rejection SMS to customer phoneNumber (passing notification validation) and keeps refund COMPLETED if SMS provider is down', async () => {
+    smsShouldFail = false;
+
+    // Seed Support user for dispute approval/rejection and direct refund execution
+    const supportPhone = ids.phoneNumber();
+    const supportHash = await hashPassword(password);
+    await prisma.user.create({
+      data: {
+        phoneNumber: supportPhone,
+        email: ids.email('support'),
+        fullName: 'Notifications E2E Support',
+        passwordHash: supportHash,
+        role: UserRole.SUPPORT,
+        verificationTier: VerificationTier.VERIFIED,
+        status: AccountStatus.ACTIVE,
+        kycStatus: KycStatus.VERIFIED,
+      },
+    });
+
+    const supportLogin = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ phoneNumber: supportPhone, password })
+      .expect(200);
+    const supportToken = supportLogin.body.data.accessToken as string;
+
+    // 1. Create two COMPLETED payments for dispute-approval refund and dispute-rejection flows
+    const payApproveRes = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .set('Idempotency-Key', ids.idempotencyKey('def13-approve-pay'))
+      .send({
+        billerId: billerId.toString(),
+        billReference: 'MTR-DEF13-APPROVE',
+        billAmount: '50.00',
+      })
+      .expect(200);
+    const approvePaymentId = BigInt(payApproveRes.body.data.id as string);
+
+    const payRejectRes = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .set('Idempotency-Key', ids.idempotencyKey('def13-reject-pay'))
+      .send({
+        billerId: billerId.toString(),
+        billReference: 'MTR-DEF13-REJECT',
+        billAmount: '50.00',
+      })
+      .expect(200);
+    const rejectPaymentId = BigInt(payRejectRes.body.data.id as string);
+
+    // Drain payment completion notifications first
+    await outboxRelayService.runWorkerCycle(
+      new Date('2026-12-13T12:20:00.000Z'),
+    );
+
+    // 2. Open & approve dispute -> triggers refund SMS to customerPhone
+    const openApprove = await request(app.getHttpServer())
+      .post('/api/v1/disputes')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        paymentId: approvePaymentId.toString(),
+        reason: 'DEF-13 refund SMS verification dispute',
+      })
+      .expect(201);
+
+    const approved = await request(app.getHttpServer())
+      .patch(`/api/v1/disputes/${openApprove.body.data.id}/approve`)
+      .set('Authorization', `Bearer ${supportToken}`)
+      .send({ notes: 'Approved refund for DEF-13 SMS destination test' })
+      .expect(200);
+    expect(approved.body.data.status).toBe(DisputeStatus.APPROVED);
+    expect(approved.body.data.refundTransaction.status).toBe(
+      RefundStatus.COMPLETED,
+    );
+
+    // 3. Open & reject dispute -> triggers dispute-rejection SMS to customerPhone
+    const openReject = await request(app.getHttpServer())
+      .post('/api/v1/disputes')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        paymentId: rejectPaymentId.toString(),
+        reason: 'DEF-13 dispute rejection SMS verification',
+      })
+      .expect(201);
+
+    const rejected = await request(app.getHttpServer())
+      .patch(`/api/v1/disputes/${openReject.body.data.id}/reject`)
+      .set('Authorization', `Bearer ${supportToken}`)
+      .send({ notes: 'Meter credited accurately per ElectroCo logs' })
+      .expect(200);
+    expect(rejected.body.data.status).toBe(DisputeStatus.REJECTED);
+
+    // Run worker cycle to deliver both refund and dispute-rejection outbox events
+    await outboxRelayService.runWorkerCycle(
+      new Date('2026-12-13T12:25:00.000Z'),
+    );
+
+    const approveNotifs =
+      await notificationsService.findByPaymentId(approvePaymentId);
+    const refundSms = approveNotifs.find(
+      (n) =>
+        n.channel === NotificationChannel.SMS &&
+        n.messageBody.includes('Refund of 50.00 EGP'),
+    );
+    expect(refundSms).toBeDefined();
+    expect(refundSms?.destination).toBe(customerPhone);
+    expect(refundSms?.destination).not.toBe(customerUserId.toString());
+    expect(refundSms?.status).toBe(NotificationStatus.SENT);
+    expect(refundSms?.lastError).toBeNull();
+
+    const rejectNotifs =
+      await notificationsService.findByPaymentId(rejectPaymentId);
+    const rejectSms = rejectNotifs.find(
+      (n) =>
+        n.channel === NotificationChannel.SMS &&
+        n.messageBody.includes('was reviewed and rejected'),
+    );
+    expect(rejectSms).toBeDefined();
+    expect(rejectSms?.destination).toBe(customerPhone);
+    expect(rejectSms?.destination).not.toBe(customerUserId.toString());
+    expect(rejectSms?.status).toBe(NotificationStatus.SENT);
+    expect(rejectSms?.lastError).toBeNull();
+
+    // 4. Direct refund while SMS provider is down -> refund stays COMPLETED, SMS retries -> UNDELIVERED
+    const payOutageRes = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .set('Idempotency-Key', ids.idempotencyKey('def13-outage-pay'))
+      .send({
+        billerId: billerId.toString(),
+        billReference: 'MTR-DEF13-OUTAGE',
+        billAmount: '50.00',
+      })
+      .expect(200);
+    const outagePaymentId = BigInt(payOutageRes.body.data.id as string);
+    await outboxRelayService.runWorkerCycle(
+      new Date('2026-12-13T12:30:00.000Z'),
+    );
+
+    smsShouldFail = true;
+    const directRefund = await request(app.getHttpServer())
+      .post('/api/v1/refunds')
+      .set('Authorization', `Bearer ${supportToken}`)
+      .send({
+        paymentId: outagePaymentId.toString(),
+        reason: 'DEF-13 refund during SMS provider outage',
+      })
+      .expect(201);
+    expect(directRefund.body.data.status).toBe(RefundStatus.COMPLETED);
+
+    // Initial + 3 retries -> UNDELIVERED while RefundTransaction remains COMPLETED
+    await outboxRelayService.runWorkerCycle(
+      new Date('2026-12-13T12:35:00.000Z'),
+    );
+    await outboxRelayService.runWorkerCycle(
+      new Date('2026-12-13T12:35:02.000Z'),
+    );
+    await outboxRelayService.runWorkerCycle(
+      new Date('2026-12-13T12:35:10.000Z'),
+    );
+    await outboxRelayService.runWorkerCycle(
+      new Date('2026-12-13T12:35:30.000Z'),
+    );
+
+    const outageNotifs =
+      await notificationsService.findByPaymentId(outagePaymentId);
+    const outageRefundSms = outageNotifs.find(
+      (n) =>
+        n.channel === NotificationChannel.SMS &&
+        n.messageBody.includes('Refund of 50.00 EGP'),
+    );
+    expect(outageRefundSms).toBeDefined();
+    expect(outageRefundSms?.destination).toBe(customerPhone);
+    expect(outageRefundSms?.status).toBe(NotificationStatus.UNDELIVERED);
+    expect(outageRefundSms?.retryCount).toBe(3);
+
+    const persistedRefund = await prisma.refundTransaction.findUniqueOrThrow({
+      where: { id: BigInt(directRefund.body.data.id as string) },
+    });
+    expect(persistedRefund.status).toBe(RefundStatus.COMPLETED);
   });
 });

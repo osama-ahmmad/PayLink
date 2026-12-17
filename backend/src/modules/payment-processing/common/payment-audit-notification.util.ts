@@ -1,8 +1,12 @@
 import { Logger, NotImplementedException } from '@nestjs/common';
+import { NotificationChannel } from '../../../common/enums/domain.enums.js';
 import type { PrismaTransactionClient } from '../../../prisma/prisma.types.js';
+import type { UsersService } from '../../identity-administration/users/users.service.js';
 import type { AuditService } from '../../supporting/audit/audit.service.js';
 import type { RecordAuditLogInput } from '../../supporting/audit/interfaces/audit-record.interface.js';
+import { validateNotificationDestination } from '../../supporting/notifications/adapters/notification-error.util.js';
 import type { OutboundNotificationPayload } from '../../supporting/notifications/interfaces/notification-adapter.interface.js';
+import type { NotificationTemplateKey } from '../../supporting/notifications/interfaces/notification-events.interface.js';
 import type { NotificationsService } from '../../supporting/notifications/notifications.service.js';
 
 const logger = new Logger('PaymentSupportingBridge');
@@ -62,4 +66,77 @@ export async function enqueuePaymentNotification(
       `Failed to enqueue ${payload.channel} notification for User#${payload.recipientUserId.toString()}: ${error instanceof Error ? error.message : 'unknown error'}`,
     );
   }
+}
+
+export interface UserSmsNotificationInput {
+  readonly recipientUserId: bigint;
+  readonly paymentId?: bigint | null;
+  readonly messageBody: string;
+  readonly eventType?: string;
+  readonly templateKey?: NotificationTemplateKey;
+  readonly templateVariables?: Record<string, string>;
+  readonly idempotencyKey?: string;
+}
+
+/**
+ * Resolves the recipient's registered phone number through `UsersService.findById`,
+ * validates it with the Notifications module's SMS destination validator, and
+ * enqueues the SMS notification safely without ever falling back to `userId` or
+ * logging sensitive phone numbers (DEF-13, FR-22, FR-23, BR-NOT-01).
+ */
+export async function enqueueUserSmsNotification(
+  usersService: Pick<UsersService, 'findById'>,
+  notificationsService: NotificationsService,
+  input: UserSmsNotificationInput,
+  tx?: PrismaTransactionClient,
+): Promise<void> {
+  let rawPhoneNumber: string | undefined;
+  try {
+    const recipient = await usersService.findById(input.recipientUserId, tx);
+    rawPhoneNumber = recipient?.phoneNumber;
+  } catch (error) {
+    logger.error(
+      `Failed to resolve SMS phone number for User#${input.recipientUserId.toString()}: ${error instanceof Error ? error.message : 'unknown error'}`,
+    );
+    return;
+  }
+
+  const destination =
+    typeof rawPhoneNumber === 'string' ? rawPhoneNumber.trim() : '';
+
+  if (!destination) {
+    logger.warn(
+      `Skipped SMS notification for User#${input.recipientUserId.toString()}: recipient phone number is missing`,
+    );
+    return;
+  }
+
+  const validationError = validateNotificationDestination(
+    NotificationChannel.SMS,
+    destination,
+  );
+  if (validationError) {
+    logger.warn(
+      `Skipped SMS notification for User#${input.recipientUserId.toString()}: recipient phone number failed SMS destination validation`,
+    );
+    return;
+  }
+
+  await enqueuePaymentNotification(
+    notificationsService,
+    {
+      recipientUserId: input.recipientUserId,
+      paymentId: input.paymentId ?? null,
+      channel: NotificationChannel.SMS,
+      destination,
+      messageBody: input.messageBody,
+      ...(input.eventType ? { eventType: input.eventType } : {}),
+      ...(input.templateKey ? { templateKey: input.templateKey } : {}),
+      ...(input.templateVariables
+        ? { templateVariables: input.templateVariables }
+        : {}),
+      ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+    },
+    tx,
+  );
 }

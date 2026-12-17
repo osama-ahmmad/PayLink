@@ -33,8 +33,8 @@ Group 2: Biller Management (billers; bill-inquiries → billers, fees)
 Group 3: Wallet & Financial (ledger → wallets; fees → billers, promotions)
    ▲
 Group 4: Payment Processing (payments → users, wallets, ledger, billers, bill-inquiries, fees, fraud, audit, notifications;
-                             refunds → payments, ledger, billers, audit, notifications;
-                             disputes → payments, refunds, audit, notifications)
+                             refunds → payments, users, ledger, billers, audit, notifications;
+                             disputes → payments, refunds, users, audit, notifications)
    ▲
 Reconciliation (provisional in Group 3: reconciliation → billers, payments, audit, notifications)
 ```
@@ -52,7 +52,7 @@ Reconciliation (provisional in Group 3: reconciliation → billers, payments, au
 | Module | Exported Service / Token | Key Cross-Module Contracts Provided | Consumed By |
 | :--- | :--- | :--- | :--- |
 | `auth` | `AuthService`, `TOKEN_VERIFIER` | `authenticate(dto): Promise<AuthLoginResult>`, `verifyAccessToken(token): Promise<AuthenticatedUser>` | Global `APP_GUARD` (`BearerAuthGuard`) & all protected controllers |
-| `users` | `UsersService` | `registerCustomer`, `createUserByAdmin`, `findById`, `findByPhoneNumber`, `getProfileById`, `getUserByIdForRequester`, `updateOwnProfile`, `listUsers`, `updateUserRole`, `updateKycState`, `updateVerificationTier`, `setManualBlock`, `applyVelocityBlock`, `clearExpiredVelocityBlock`, `deactivateUser`, `toUserReference`, `findCredentialsByPhoneNumber` *(auth-only)* | `auth`, `kyc`, `wallets`, `fraud`, `payments` |
+| `users` | `UsersService` | `registerCustomer`, `createUserByAdmin`, `findById`, `findByPhoneNumber`, `getProfileById`, `getUserByIdForRequester`, `updateOwnProfile`, `listUsers`, `updateUserRole`, `updateKycState`, `updateVerificationTier`, `setManualBlock`, `applyVelocityBlock`, `clearExpiredVelocityBlock`, `deactivateUser`, `toUserReference`, `findCredentialsByPhoneNumber` *(auth-only)* | `auth`, `kyc`, `wallets`, `fraud`, `payments`, `refunds`, `disputes` |
 | `kyc` | `KycService` | `submitDocuments`, `listMySubmissions`, `listSubmissions`, `getSubmissionByIdForRequester`, `reviewSubmission` (`assertKycReviewerInvariant`) | Identity APIs |
 | `limits` | `LimitsService` | `getTierLimit(tier, tx?)`, `listAllTierLimits()`, `updateTierLimit(dto, actorId, tx?, ip?)`, `assertPaymentWithinLimits(input, tx?)` | `fraud`, `wallets`, `payments`, and Admin APIs |
 | `billers` | `BillersService`, `BillerSchemaValidationService`, `BillerAdapterFactory`, `BillerAdapter` port | `listActiveBillers`, `listBillersForRequester`, `findById`, `findByCode`, `getActiveBillerOrThrow`, `toBillerReference`, `createBiller`, `updateBiller`, `updateBillerStatus`, `replaceServiceSchemas`, `validateInquiryParameters`, `resolveAdapter` (ElectroCo `REST_SYNC`, AquaCo `SOAP_XML`, TopUpNet `REST_ASYNC`, NetCo `BATCH_CSV`) | `bill-inquiries`, `promotions`, `fees`, `payments`, `refunds`, `reconciliation` |
