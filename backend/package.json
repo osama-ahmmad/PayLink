@@ -25,6 +25,8 @@
     "test:cov": "vitest run --coverage",
     "pretest:e2e": "npm run db:generate",
     "test:e2e": "node scripts/qa/run-suite.mjs e2e --e2e --no-file-parallelism --exclude test/integration/**",
+    "pretest:e2e:core": "npm run db:generate",
+    "test:e2e:core": "node scripts/qa/run-suite.mjs e2e-core --e2e test/e2e-core --no-file-parallelism",
     "pretest:security": "npm run db:generate",
     "test:security": "node scripts/qa/run-suite.mjs security --e2e test/security --no-file-parallelism",
     "pretest:integration": "npm run db:generate",
